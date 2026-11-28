@@ -767,7 +767,7 @@ private struct SERPPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Sero words", text: $model.query)
+            TextField("Search words", text: $model.query)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { model.searchGoogle() }
             Picker("Searching from", selection: $model.placeID) {
@@ -779,7 +779,7 @@ private struct SERPPane: View {
                 .textFieldStyle(.roundedBorder)
             TextField("Your domain, to outline (optional)", text: $model.domain)
                 .textFieldStyle(.roundedBorder)
-            Toggle("Sero in a private tab (no location saved in your Google cookies)", isOn: $model.searchesPrivately)
+            Toggle("Search in a private tab (no location saved in your Google cookies)", isOn: $model.searchesPrivately)
                 .font(.callout)
             HStack {
                 Button("Search Google") { model.searchGoogle() }
