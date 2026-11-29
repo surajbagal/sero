@@ -421,4 +421,109 @@ final class MarketingTests: XCTestCase {
         let png = try XCTUnwrap(QR.png(for: "https://shop.com/", scale: 4))
         XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
+
+    // MARK: Speed
+
+    /// A trimmed PageSpeed Insights v5 answer: the parts the Speed tab reads.
+    private let pageSpeedFixture = """
+    {
+      "loadingExperience": {
+        "origin_fallback": true,
+        "metrics": {
+          "LARGEST_CONTENTFUL_PAINT_MS": {"percentile": 2600, "category": "AVERAGE"},
+          "INTERACTION_TO_NEXT_PAINT": {"percentile": 180, "category": "FAST"},
+          "CUMULATIVE_LAYOUT_SHIFT_SCORE": {"percentile": 31, "category": "SLOW"}
+        }
+      },
+      "lighthouseResult": {
+        "categories": {"performance": {"score": 0.62}},
+        "audits": {
+          "largest-contentful-paint": {"title": "Largest Contentful Paint", "score": 0.41, "displayValue": "4.1\\u00a0s"},
+          "cumulative-layout-shift": {"title": "Cumulative Layout Shift", "score": 1, "displayValue": "0.02"},
+          "total-blocking-time": {"title": "Total Blocking Time", "score": 0.7, "displayValue": "320\\u00a0ms"},
+          "first-contentful-paint": {"title": "First Contentful Paint", "score": 0.95, "displayValue": "1.1\\u00a0s"},
+          "speed-index": {"title": "Speed Index", "score": 0.8, "displayValue": "3.0\\u00a0s"},
+          "render-blocking-resources": {"title": "Eliminate render-blocking resources", "score": 0.3,
+                                        "details": {"type": "opportunity", "overallSavingsMs": 1240}},
+          "uses-optimized-images": {"title": "Efficiently encode images", "score": 0.5,
+                                    "details": {"type": "opportunity", "overallSavingsMs": 0, "overallSavingsBytes": 345000}},
+          "lcp-discovery-insight": {"title": "LCP request discovery", "score": 0, "metricSavings": {"LCP": 600}},
+          "unused-javascript": {"title": "Reduce unused JavaScript", "score": 0.5,
+                                "details": {"type": "opportunity", "overallSavingsMs": 450}},
+          "unminified-css": {"title": "Minify CSS", "score": 1, "details": {"overallSavingsMs": 900}},
+          "font-display": {"title": "Font display", "score": 0.5, "metricSavings": {"FCP": 30}},
+          "dom-size": {"title": "Avoid an excessive DOM size", "score": 0.5, "details": {"type": "table"}}
+        }
+      }
+    }
+    """
+
+    func testPageSpeedAnswerIsReadIntoScoreMetricsAndOpportunities() throws {
+        let report = try PageSpeed.parse(Data(pageSpeedFixture.utf8), status: 200, strategy: .mobile).get()
+        XCTAssertEqual(report.score, 62)
+        XCTAssertEqual(report.lab.map(\.id), PageSpeed.labAudits.map(\.id))
+        XCTAssertEqual(report.lab.first?.value, "4.1 s", "the no-break space Lighthouse puts in is a plain one")
+        XCTAssertEqual(report.lab.map(\.level), [.bad, .good, .warn, .good, .warn])
+
+        XCTAssertEqual(report.field.map(\.value), ["2.6 s", "180 ms", "0.31"], "CrUX gives CLS × 100")
+        XCTAssertEqual(report.field.map(\.level), [.warn, .good, .bad])
+        XCTAssertTrue(report.fieldIsSite)
+
+        XCTAssertEqual(report.opportunities.map(\.title), [
+            "Eliminate render-blocking resources", "LCP request discovery", "Reduce unused JavaScript",
+            "Font display", "Efficiently encode images",
+        ], "most time saved first, then bytes; passing audits and ones without a saving left out; five at most")
+        XCTAssertEqual(report.opportunities.first?.savings, "≈1.2 s")
+        XCTAssertEqual(report.opportunities[4].savings, "≈345 KB")
+    }
+
+    func testPageSpeedWithoutFieldDataOrScore() throws {
+        let json = #"{"loadingExperience": {"id": "x"}, "lighthouseResult": {"categories": {"performance": {}}, "audits": {}}}"#
+        let report = try PageSpeed.parse(Data(json.utf8), status: 200, strategy: .desktop).get()
+        XCTAssertNil(report.score)
+        XCTAssertTrue(report.field.isEmpty)
+        XCTAssertFalse(report.fieldIsSite)
+        XCTAssertTrue(report.opportunities.isEmpty)
+    }
+
+    func testPageSpeedFailuresSayWhatToDo() {
+        func failure(_ json: String, _ status: Int) -> PageSpeed.Failure? {
+            if case .failure(let failure) = PageSpeed.parse(Data(json.utf8), status: status, strategy: .mobile) { return failure }
+            return nil
+        }
+        XCTAssertEqual(failure(#"{"error": {"code": 429, "message": "Quota exceeded for quota metric 'Queries'", "status": "RESOURCE_EXHAUSTED"}}"#, 429), .quota)
+        XCTAssertEqual(failure(#"{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}"#, 400), .badKey)
+        XCTAssertEqual(failure(#"{"error": {"code": 500, "message": "Lighthouse returned error: FAILED_DOCUMENT_REQUEST. Lighthouse was unable to reliably load the page you requested."}}"#, 500),
+                       .notPublic("FAILED_DOCUMENT_REQUEST"))
+        XCTAssertEqual(failure(#"{"lighthouseResult": {"runtimeError": {"code": "DNS_FAILURE"}}}"#, 200), .notPublic("DNS_FAILURE"))
+        XCTAssertEqual(failure("Bad gateway", 502), .other("HTTP 502"))
+        XCTAssertTrue(PageSpeed.Failure.quota.message.contains("API key"))
+    }
+
+    func testPageSpeedAsksOnlyForPublicPages() throws {
+        let page = URL(string: "https://shop.com/a?b=1&c=x+y")!
+        let asked = try XCTUnwrap(PageSpeed.request(for: page, strategy: .desktop, key: nil))
+        let items = URLComponents(url: asked, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(asked.host, "www.googleapis.com")
+        XCTAssertEqual(items.first { $0.name == "url" }?.value, page.absoluteString, "the page's own query arrives whole")
+        XCTAssertEqual(items.first { $0.name == "strategy" }?.value, "desktop")
+        XCTAssertEqual(items.first { $0.name == "category" }?.value, "performance")
+        XCTAssertNil(items.first { $0.name == "key" })
+        let keyed = try XCTUnwrap(PageSpeed.request(for: page, strategy: .mobile, key: " abc "))
+        XCTAssertTrue(keyed.absoluteString.hasSuffix("&key=abc"))
+
+        for local in ["http://localhost:3000/", "http://192.168.1.4/", "http://10.0.0.2/", "http://172.20.0.1/", "http://127.0.0.1/",
+                      "http://printer.local/", "http://intranet/", "file:///Users/a/index.html", "http://[::1]/", "http://app.test/"] {
+            XCTAssertNil(PageSpeed.request(for: URL(string: local)!, strategy: .mobile, key: nil), local)
+        }
+        XCTAssertNotNil(PageSpeed.request(for: URL(string: "http://8.8.8.8/")!, strategy: .mobile, key: nil))
+    }
+
+    func testThisMacsTimings() {
+        let timings = LocalTimings.build(from: ["load": 1834.0, "ready": 950.0, "firstByte": 120.0, "fcp": 0.0, "bytes": 2_400_000.0, "requests": 87])
+        XCTAssertEqual(timings?.lines.map(\.title), ["Load time", "Page ready (DOMContentLoaded)", "First byte", "Transferred", "Requests"])
+        XCTAssertEqual(timings?.lines.map(\.value), ["1.8 s", "950 ms", "120 ms", "2.4 MB", "87"])
+        XCTAssertEqual(LocalTimings.build(from: ["ready": 400.0])?.lines.first?.value, "Still loading")
+        XCTAssertNil(LocalTimings.build(from: [:]))
+    }
 }

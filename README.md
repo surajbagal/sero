@@ -61,22 +61,48 @@ What leaves your Mac: the pages you ask for and their icons; the Chrome Web
 Store, when you add an extension and when Sero checks the ones you have for
 updates; and, only once you turn them on in Settings, suggestions from your
 search engine as you type, an AI provider when you ask it something, and
-Handoff of the page in front to your other Apple devices. History, bookmarks and settings stay in
+Handoff of the page in front to your other Apple devices. Two more, both
+said here so nothing is a surprise:
+
+- **New versions.** At launch and then once a day, Sero asks GitHub
+  (`api.github.com/repos/surajbagal/sero/releases/latest`) for its latest
+  release: one anonymous request, with no cookies and nothing about you or
+  your Mac. Switch it off in Settings › About › Check for new versions;
+  Sero › Check for Updates… still asks when you choose it.
+- **Page speed.** The Marketing panel's Speed tab sends the page's address
+  to Google PageSpeed Insights only when you press Check Speed (with your
+  PageSpeed API key, if you added one). Local and private addresses are never
+  sent. The timings it shows right away are measured on your Mac.
+
+History, bookmarks and settings stay in
 `~/Library/Application Support/Sero/`; passwords stay in the macOS keychain.
 
 A **private tab** (`⇧⌘N`) has its own cookie jar and leaves nothing behind
 when it closes.
 
-## Getting Sero
+## Download
 
-There's no ready-made download yet. For now, build it yourself (below); it
-takes a few minutes.
+Get the latest `Sero.dmg` from the
+[Releases](https://github.com/surajbagal/sero/releases) page. Sero needs
+**macOS 14 or later** and runs on Apple Silicon Macs.
 
-When there are downloads on the
-[Releases](https://github.com/surajbagal/sero/releases) page, note that Sero
-isn't notarised by Apple, so macOS blocks the first launch. Open
-**System Settings › Privacy & Security** and click **Open Anyway**. You only
-need to do this once.
+Sero isn't notarised by Apple (it has no paid Apple Developer account), so
+macOS blocks the first launch once:
+
+1. Open `Sero.dmg` and drag **Sero** onto **Applications**.
+2. Open Sero from Applications. macOS says it can't check it for malicious
+   software; click **Done** (not Move to Bin).
+3. Open **System Settings › Privacy & Security**, scroll to Security, and
+   click **Open Anyway** next to the line about Sero. Confirm with your
+   password or Touch ID.
+4. Sero opens, and from then on opens like any other app.
+
+On macOS 15 and later, right-click › Open no longer skips this; Open Anyway
+is the way. When a new version is out, Sero shows **New version** at the foot
+of its column; Download opens its release page, and you install it the same
+way (your tabs, history and settings stay).
+
+You can also build it yourself (below); it takes a few minutes.
 
 Because Sero isn't signed with a paid Apple Developer ID, a few features of
 the original need entitlements it can't have: **Sync with iCloud** (use the

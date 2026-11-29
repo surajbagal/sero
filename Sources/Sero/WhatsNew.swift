@@ -212,9 +212,14 @@ enum WhatsNew {
                since: "1.0.0", get: { $0.fastPages != .never }, set: { $0.fastPages = $1 ? .onPower : .never }),
         Toggle(title: "Scroll with the middle button", detail: "Click the wheel, then move the mouse to scroll, as on Windows.",
                since: "1.0.0", get: { $0.autoScroll }, set: { $0.autoScroll = $1 }),
+        // 1.2.0: the Marketing panel's new Speed tab is where 1.2 is, and
+        // the panel is off until turned on.
+        Toggle(title: "Marketing tools", detail: "SEO, GEO and page speed scores, marketing tags, Google results by city and UTM links for the page in front.",
+               since: "1.2.0", get: { $0.marketing }, set: { $0.marketing = $1 }),
     ]
 
     static let releases: [Release] = [
+        Release(version: "1.2.0"),
         Release(version: "1.0.0"),
     ]
 
@@ -281,6 +286,32 @@ enum WhatsNew {
 
     /// Newest first.
     static let notes: [Notes] = [
+        Notes(
+            version: "1.2.0", date: "29 November 2026",
+            headline: "Google's real page speed score in the Marketing panel, and word of new versions.",
+            new: [
+                "Speed in the Marketing panel: Google PageSpeed Insights' performance score for mobile or desktop, the lab metrics (LCP, CLS, TBT, FCP, Speed Index), real visitors' Core Web Vitals and the five fixes that save the most. Checked only when you press Check Speed, since it sends the page's address to Google.",
+                "This Mac's own timings for the page, right away: load time, first byte, bytes transferred and requests.",
+                "An optional free PageSpeed Insights API key in Settings › Browsing › Pages › Marketing tools, kept in the keychain, for more checks.",
+                "New versions: once a day Sero asks GitHub for its latest release and, when there is a newer one, shows New version with Download. Switch it off in Settings › About.",
+            ],
+            better: [
+                "Sero › Check for Updates… asks GitHub now, and says whether you have the latest.",
+            ],
+            fixed: []
+        ),
+        Notes(
+            version: "1.1.0", date: "29 November 2026",
+            headline: "The Marketing panel, redesigned, with GEO and UTM tabs.",
+            new: [
+                "GEO: how ready a page is for AI search — which AI crawlers robots.txt lets in, llms.txt, text without JavaScript, structured data, answer-ready content, and who stands behind it.",
+                "UTM: campaign links from saved templates, a QR code, a link checker, and Copy Link with UTM… in a link's menu.",
+            ],
+            better: [
+                "The Marketing panel: the site and its scores on a soft aurora strip, pill tabs, cards with Good, Needs work and Problem chips, Fix these first with Copy report, and copy buttons for canonicals and tag ids.",
+            ],
+            fixed: []
+        ),
         Notes(
             version: "1.0.0", date: "28 November 2026",
             headline: "The first version of Sero: a small, fast, quiet browser for the Mac.",

@@ -1134,6 +1134,14 @@ final class Preferences: ObservableObject {
     @Published var showsUpdateReady: Bool {
         didSet { store.set(showsUpdateReady, forKey: UpdateNotice.key) }
     }
+    /// Settings › About › Check for new versions: GitHub's latest release,
+    /// once a day (ReleaseCheck.swift). On unless switched off.
+    @Published var checksForNewVersions: Bool {
+        didSet {
+            store.set(checksForNewVersions, forKey: ReleaseCheck.key)
+            if checksForNewVersions && !Store.testing { ReleaseCheck.shared.check { _ in } }
+        }
+    }
     /// The build whose notice was put away (its × or Hide): hidden until a
     /// newer one is ready. 0 for none.
     @Published var updateHiddenBuild: Int {
@@ -1588,6 +1596,7 @@ final class Preferences: ObservableObject {
         translateAlways = Set(store.stringArray(forKey: PageTranslator.alwaysKey) ?? [])
         installsUpdates = store.object(forKey: Updater.installKey) as? Bool ?? true
         showsUpdateReady = store.object(forKey: UpdateNotice.key) as? Bool ?? true
+        checksForNewVersions = store.object(forKey: ReleaseCheck.key) as? Bool ?? true
         updateHiddenBuild = store.integer(forKey: UpdateNotice.hiddenKey)
         peeksLinks = store.object(forKey: "links.peek") as? Bool ?? true
         peekClick = store.string(forKey: "links.peekClick").flatMap(PeekClick.init(rawValue:)) ?? .shift

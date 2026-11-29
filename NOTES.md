@@ -1,1 +1,3 @@
+Sero 1.2: Google's real page speed score in the Marketing panel (PageSpeed Insights for mobile and desktop, lab metrics, real visitors' Core Web Vitals and what to fix first, checked only when you ask), this Mac's own page timings, and a quiet notice when a new version is out on GitHub. With 1.1's redesigned Marketing panel and its GEO and UTM tabs.
+
 The first version of Sero: a small, fast, quiet browser for the Mac. Tabs down the side or across the top, spaces and profiles with their own sign-ins, an optional address bar across the top, ads and trackers blocked before they load, passwords in your keychain, reading mode, floating video, Chrome extensions, and marketing tools for SEO, marketing tags and Google results by city.

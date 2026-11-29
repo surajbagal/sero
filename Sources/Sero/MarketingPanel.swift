@@ -22,22 +22,26 @@ import WebKit
 //   robots.txt lets in, llms.txt, how much text is there without
 //   JavaScript, its structured data, answer-shaped content and who stands
 //   behind it, scored as "readiness".
+// - Speed: Google's PageSpeed Insights score, lab metrics, real visitors
+//   Core Web Vitals and what to fix, asked only from its Check speed
+//   button; and this Mac's own timings for the page, right away.
 // - SERP: Google's results as someone in a chosen city would see them
 //   (gl, hl, uule; pws=0), numbered on the page, your domain outlined,
 //   saved as CSV.
 // - UTM: campaign links built from saved templates, checked, and as a QR
 //   code; a link's right-click menu opens it with that link.
 //
-// Nothing here sends anything anywhere: the SERP tab opens a Google search
-// in a tab, as typing it would, and the GEO tab fetches robots.txt,
-// llms.txt and the page's own HTML from the page's own site.
+// Nothing here sends anything anywhere unasked: the SERP tab opens a Google
+// search in a tab, as typing it would, the GEO tab fetches robots.txt,
+// llms.txt and the page's own HTML from the page's own site, and the Speed
+// tab sends the page's address to Google only when Check speed is pressed.
 
 @MainActor
 final class MarketingModel: ObservableObject {
     static let shared = MarketingModel()
 
     enum Pane: String, CaseIterable, Identifiable {
-        case seo = "SEO", geo = "GEO", tags = "Tags", serp = "SERP", utm = "UTM"
+        case seo = "SEO", geo = "GEO", speed = "Speed", tags = "Tags", serp = "SERP", utm = "UTM"
         var id: String { rawValue }
     }
 
@@ -55,6 +59,15 @@ final class MarketingModel: ObservableObject {
 
     @Published private(set) var geo: GEOReport?
     @Published private(set) var geoReading = false
+
+    /// Google's answers for the page in front, one for each strategy, and
+    /// the strategy the ring and the tab show.
+    @Published var speedStrategy: PageSpeed.Strategy = .mobile
+    @Published private(set) var speed: [PageSpeed.Strategy: PageSpeed.Report] = [:]
+    @Published private(set) var speedChecking: Set<PageSpeed.Strategy> = []
+    @Published private(set) var speedFailure: [PageSpeed.Strategy: String] = [:]
+    @Published private(set) var timings: LocalTimings?
+    var speedScore: Int? { speed[speedStrategy]?.score }
 
     /// The UTM tab's link: its base address follows the page in front until
     /// one is typed or brought from a link's menu.
@@ -130,6 +143,7 @@ final class MarketingModel: ObservableObject {
             pageIcon = nil
             message = pane == .utm ? nil : "Open a web page to check it."
             checks = []; outline = []; found = []; hits = []; dataLayer = ""; results = []; geo = nil
+            speed = [:]; speedFailure = [:]; timings = nil
             seoPage = nil; geoPage = nil
             return
         }
@@ -138,6 +152,7 @@ final class MarketingModel: ObservableObject {
             cleared = []
             lastPage = address
             checks = []; outline = []; geo = nil
+            speed = [:]; speedFailure = [:]; timings = nil
         }
         if force { seoPage = nil; geoPage = nil }
         pageTitle = page.title ?? ""
@@ -154,6 +169,7 @@ final class MarketingModel: ObservableObject {
         switch pane {
         case .tags: readTags(page)
         case .serp: if address?.host?.contains("google.") == true { markResults() }
+        case .speed: readTimings(page)
         case .seo, .geo, .utm: break
         }
     }
@@ -242,6 +258,74 @@ final class MarketingModel: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+
+    // MARK: Speed
+
+    /// This Mac's own numbers, from the page's Performance API: read in
+    /// Sero's world, sent nowhere. Again with every refresh while the tab
+    /// is up, so a page still loading catches up.
+    private func readTimings(_ page: PageView) {
+        page.callAsyncJavaScript(MarketingModel.timingScript, arguments: [:], in: nil, in: Web.world) { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self, case .success(let value) = result else { return }
+                self.timings = LocalTimings.build(from: value as? [String: Any] ?? [:])
+            }
+        }
+    }
+
+    static let timingScript = """
+    const nav = performance.getEntriesByType('navigation')[0];
+    const resources = performance.getEntriesByType('resource');
+    const paint = performance.getEntriesByName('first-contentful-paint')[0];
+    let bytes = nav ? (nav.transferSize || 0) : 0;
+    for (const r of resources) bytes += r.transferSize || 0;
+    return {
+      load: nav ? nav.loadEventEnd : 0,
+      ready: nav ? nav.domContentLoadedEventEnd : 0,
+      firstByte: nav ? nav.responseStart : 0,
+      fcp: paint ? paint.startTime : 0,
+      bytes: bytes,
+      requests: resources.length + (nav ? 1 : 0)
+    };
+    """
+
+    /// The Speed tab's button, and only it: Google PageSpeed Insights loads
+    /// the page on its own machines (15–40 seconds), so the address goes to
+    /// Google. Each strategy is checked on its own.
+    func checkSpeed() {
+        let strategy = speedStrategy
+        guard let address = tab?.pageAddress, !speedChecking.contains(strategy) else { return }
+        guard let request = PageSpeed.request(for: address, strategy: strategy, key: PageSpeedKey.key()) else {
+            speedFailure[strategy] = PageSpeed.Failure.notPublic("").message
+            return
+        }
+        speedChecking.insert(strategy)
+        speedFailure[strategy] = nil
+        Task { [weak self] in
+            var asked = URLRequest(url: request, timeoutInterval: 90)
+            asked.setValue("application/json", forHTTPHeaderField: "Accept")
+            let outcome: Result<PageSpeed.Report, PageSpeed.Failure>
+            do {
+                let (data, response) = try await MarketingModel.speedSession.data(for: asked)
+                outcome = PageSpeed.parse(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, strategy: strategy)
+            } catch {
+                outcome = .failure(.other((error as? URLError)?.code == .timedOut ? "Google took too long. Try again."
+                                          : "Sero couldn't reach Google (\(error.localizedDescription))."))
+            }
+            guard let self else { return }
+            self.speedChecking.remove(strategy)
+            // A different page by now: this answer isn't for it.
+            guard self.tab?.pageAddress == address else { return }
+            switch outcome {
+            case .success(let report): self.speed[strategy] = report
+            case .failure(let failure): self.speedFailure[strategy] = failure.message
+            }
+        }
+    }
+
+    /// Its own session, with no cookies or cache kept: Google learns the
+    /// page's address and nothing of this Mac's browsing.
+    private static let speedSession = URLSession(configuration: .ephemeral)
 
     // MARK: UTM
 
@@ -734,6 +818,109 @@ final class MarketingModel: ObservableObject {
 
 // MARK: - the panel
 
+/// The optional PageSpeed Insights API key (Settings › Browsing › Pages ›
+/// Marketing tools), for more checks than Google allows without one. In
+/// the keychain, never the settings file, read only as a check goes out.
+/// The data protection keychain when this copy is signed with Sero's
+/// profile, as AIKeys keeps its keys; a copy without one (the free ad-hoc
+/// download) keeps it in the login keychain instead. Unlike an AI
+/// provider's key, this one costs nothing and can only ask Google for page
+/// speed, so somewhere a little weaker beats not keeping it at all.
+@MainActor
+enum PageSpeedKey {
+    private static let service = "com.surajbagal.sero.pagespeed"
+    private static var rehearsal: String?
+
+    private static func query(protected: Bool) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecUseDataProtectionKeychain as String: protected,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: "pagespeedonline.googleapis.com"]
+    }
+
+    @discardableResult
+    static func save(_ key: String) -> Bool {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        if Store.testing { rehearsal = key; return true }
+        forget()
+        for protected in [true, false] {
+            var item = query(protected: protected)
+            item[kSecValueData as String] = Data(key.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            item[kSecAttrSynchronizable as String] = false
+            item[kSecAttrLabel as String] = "Sero — PageSpeed Insights key"
+            item[kSecAttrComment as String] = String(key.suffix(4))
+            let status = SecItemAdd(item as CFDictionary, nil)
+            if status == errSecSuccess { return true }
+            if status != errSecMissingEntitlement { return false }
+        }
+        return false
+    }
+
+    private static func found(_ extra: [String: Any]) -> CFTypeRef? {
+        for protected in [true, false] {
+            var asked = query(protected: protected)
+            extra.forEach { asked[$0.key] = $0.value }
+            var out: CFTypeRef?
+            if SecItemCopyMatching(asked as CFDictionary, &out) == errSecSuccess { return out }
+        }
+        return nil
+    }
+
+    static func key() -> String? {
+        if Store.testing { return rehearsal }
+        guard let data = found([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// "••••1a2b", without reading the key itself.
+    static func hint() -> String? {
+        if Store.testing { return rehearsal.map { "••••" + $0.suffix(4) } }
+        guard let attributes = found([kSecReturnAttributes as String: true]) as? [String: Any] else { return nil }
+        return "••••" + (attributes[kSecAttrComment as String] as? String ?? "")
+    }
+
+    static func forget() {
+        if Store.testing { rehearsal = nil; return }
+        SecItemDelete(query(protected: true) as CFDictionary)
+        SecItemDelete(query(protected: false) as CFDictionary)
+    }
+}
+
+/// Settings' row for it: paste and Save, or the kept one's last four and
+/// Remove.
+struct PageSpeedKeyBox: View {
+    @State private var pasted = ""
+    @State private var hint = PageSpeedKey.hint()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let hint {
+                Text(hint).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.muted)
+                Pill("Remove") { PageSpeedKey.forget(); self.hint = PageSpeedKey.hint() }
+            } else {
+                SecureField("", text: $pasted, prompt: Text("Key").foregroundStyle(Palette.faint))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .frame(width: 130)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Palette.wash, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .onSubmit(save)
+                Pill("Save", action: save)
+            }
+        }
+    }
+
+    private func save() {
+        let key = pasted
+        pasted = ""
+        PageSpeedKey.save(key)
+        hint = PageSpeedKey.hint()
+    }
+}
+
 @MainActor
 enum MarketingPanel {
     private static var panel: NSPanel?
@@ -1122,6 +1309,7 @@ struct MarketingView: View {
                     switch model.pane {
                     case .seo: SEOPane(model: model)
                     case .geo: GEOPane(model: model)
+                    case .speed: SpeedPane(model: model)
                     case .tags: TagsPane(model: model)
                     case .serp: SERPPane(model: model)
                     case .utm: UTMPane(model: model)
@@ -1175,8 +1363,11 @@ private struct Hero: View {
                 HStack(spacing: 10) {
                     ScoreRing(label: "SEO", score: model.seoScore, placeholder: model.pageHost.isEmpty ? "–" : "…") { model.pane = .seo }
                     ScoreRing(label: "GEO readiness", score: model.geo?.score, placeholder: model.pageHost.isEmpty ? "–" : "…") { model.pane = .geo }
-                    ScoreRing(label: "Speed", score: nil, placeholder: "Check", dashed: true)
-                        .help("Page speed comes in a later version of Sero.")
+                    let checking = model.speedChecking.contains(model.speedStrategy)
+                    ScoreRing(label: "Speed · \(model.speedStrategy.title.lowercased())", score: model.speedScore,
+                              placeholder: model.pageHost.isEmpty ? "–" : checking ? "…" : "Check",
+                              dashed: model.speedScore == nil && !checking) { model.pane = .speed }
+                        .help("Google PageSpeed Insights' performance score. The Speed tab checks it when you ask.")
                 }
             }
         }
@@ -1303,6 +1494,133 @@ private struct GEOPane: View {
         } else if model.message == nil {
             Text(model.geoReading ? "Reading robots.txt, llms.txt and the page…" : "Reading the page…")
                 .font(MLook.body).foregroundStyle(Palette.muted)
+        }
+    }
+}
+
+// MARK: - Speed
+
+private struct SpeedPane: View {
+    @ObservedObject var model: MarketingModel
+
+    var body: some View {
+        if !model.pageHost.isEmpty {
+            let strategy = model.speedStrategy
+            let checking = model.speedChecking.contains(strategy)
+            let report = model.speed[strategy]
+            MCard(title: "Google PageSpeed", outlined: report == nil,
+                 accessory: AnyView(StrategySwitch(selection: $model.speedStrategy))) {
+                if checking {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Google is loading the page on a \(strategy == .mobile ? "phone" : "desktop computer")… usually 15–40 seconds.")
+                            .font(MLook.body).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: 10) {
+                        Pill(report == nil ? "Check Speed" : "Check Again", filled: report == nil) { model.checkSpeed() }
+                        if let score = report?.score {
+                            Chip("\(score)/100 · \(MarketingScore.label(MarketingScore.band(score)))", MarketingScore.band(score))
+                        }
+                    }
+                }
+                if let failure = model.speedFailure[strategy] {
+                    Text(failure).font(MLook.body).foregroundStyle(Palette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Sends this page's address to Google PageSpeed Insights, which loads it from Google's own machines. Only public pages can be checked.")
+                    .font(MLook.small).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let timings = model.timings {
+                MCard(title: "This Mac's timings", accessory: AnyView(Chip("Local", .info))) {
+                    MetricLines(lines: timings.lines.map { ($0.title, $0.value, nil) })
+                    Text("Measured by Sero on this Mac, for this visit, so a warm cache and a fast connection show. Nothing is sent.")
+                        .font(MLook.small).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let report {
+                if !report.opportunities.isEmpty {
+                    MCard(title: "Fix these first", outlined: true) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(Array(report.opportunities.enumerated()), id: \.element.id) { index, item in
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text("\(index + 1).").font(MLook.body.monospacedDigit()).foregroundStyle(Palette.unsafe)
+                                    Text(item.title).font(MLook.body).foregroundStyle(Palette.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 6)
+                                    Text(item.savings).font(MLook.small.monospacedDigit()).foregroundStyle(Palette.muted)
+                                }
+                            }
+                        }
+                    }
+                }
+                MCard(title: "Lab test (\(strategy.title.lowercased()))") {
+                    MetricLines(lines: report.lab.map { ($0.title, $0.value, Chip(MarketingScore.label($0.level), $0.level)) })
+                }
+                MCard(title: "Real visitors (Core Web Vitals)") {
+                    if report.field.isEmpty {
+                        Text("Google hasn't enough Chrome visitors to this page or its site yet to show real-world numbers.")
+                            .font(MLook.body).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        MetricLines(lines: report.field.map { ($0.title, $0.value, Chip(PageSpeed.cruxLabel($0.level), $0.level)) })
+                        Text((report.fieldIsSite ? "Not enough visits to this page alone, so these are for the whole site. " : "")
+                             + "Chrome users over the last 28 days, the 75th percentile.")
+                            .font(MLook.small).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mobile or Desktop, as small capsules in a card's corner.
+private struct StrategySwitch: View {
+    @Binding var selection: PageSpeed.Strategy
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(PageSpeed.Strategy.allCases) { strategy in
+                let on = selection == strategy
+                Button { selection = strategy } label: {
+                    Text(strategy.title)
+                        .font(.system(size: 11, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? Color.white : Palette.muted)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(on ? AnyShapeStyle(Palette.accentRun) : AnyShapeStyle(Color.clear), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .overlay(Capsule().strokeBorder(Palette.hairline))
+    }
+}
+
+/// Name, value and, when judged, a chip: one line each, with hairlines.
+private struct MetricLines: View {
+    let lines: [(title: String, value: String, chip: Chip?)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                if index > 0 { Hairline() }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(line.title).font(MLook.body).foregroundStyle(Palette.ink)
+                    Spacer(minLength: 6)
+                    Text(line.value).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(Palette.ink)
+                    if let chip = line.chip { chip }
+                }
+                .padding(.vertical, 2)
+            }
         }
     }
 }

@@ -2342,9 +2342,15 @@ private struct TabImmersionWatch: View {
 /// Its own view, so only the updater's changes redraw it (see SeroApp.body).
 private struct UpdateMenuItem: View {
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var releases = ReleaseCheck.shared
 
     var body: some View {
         switch updater.stage {
+        case .none where releases.newer != nil:
+            Button("Download Sero \(releases.newer?.version ?? "")…") { releases.download() }
+        case .none where !Updater.hasOwnFeed:
+            Button(releases.checking ? "Checking for Updates…" : "Check for Updates…") { updater.checkByHand() }
+                .disabled(releases.checking)
         case .none:
             Button(updater.checking ? "Checking for Updates…" : "Check for Updates…") { updater.checkByHand() }
                 .disabled(updater.checking)

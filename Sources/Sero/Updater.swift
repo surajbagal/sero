@@ -147,6 +147,9 @@ final class Updater: ObservableObject {
         }
         // At every launch, whenever the last look was.
         check { _ in }
+        // Without a feed of Sero's own, GitHub's latest release is what
+        // says there is a newer one (ReleaseCheck.swift).
+        if !Updater.hasOwnFeed && !Updater.overridden { ReleaseCheck.shared.start(say: say) }
     }
 
     private var clock: Timer?
@@ -170,6 +173,7 @@ final class Updater: ObservableObject {
             return
         default: break
         }
+        guard Updater.hasOwnFeed || Updater.overridden else { ReleaseCheck.shared.checkByHand(); return }
         guard !checking else { return }
         say?("Checking for updates…")
         check { [weak self] found in

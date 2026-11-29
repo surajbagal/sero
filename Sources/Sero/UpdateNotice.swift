@@ -5,7 +5,9 @@ import SwiftUI
 // quiet card at the foot of the column, just above its doors, with Restart;
 // with the tabs across the top, a small pill at the far end of the strip.
 // Installing on its own switched off, the same card says "Update available"
-// with Install. Nothing while the feed is read or the build fetched, and
+// with Install. And until Sero has a signed feed of its own, a newer release
+// on GitHub (ReleaseCheck) says "New version" with Download, which opens its
+// page in a tab. Nothing while the feed is read or the build fetched, and
 // nothing for a disk image offered instead: that stays in the menu.
 //
 // On by default, unlike Sero's other additions, because it is only ever
@@ -23,6 +25,8 @@ enum UpdateNotice {
         case ready
         /// Found, waiting for Install (installing on its own is off).
         case waiting
+        /// On GitHub (ReleaseCheck): Download opens its page.
+        case released
     }
 
     /// What there is to show for a stage, if anything.
@@ -35,19 +39,59 @@ enum UpdateNotice {
         }
     }
 
+    /// A release on GitHub, unless its tag was put away. The updater's own
+    /// notice, when it has one, comes first.
+    static func shown(released: ReleaseCheck.Found?, on: Bool, hiddenTag: String) -> (kind: Kind, build: Int)? {
+        guard on, let released, released.tag != hiddenTag else { return nil }
+        return (.released, 0)
+    }
+
     @MainActor
     static func shown(_ updater: Updater, _ prefs: Preferences) -> (kind: Kind, build: Int)? {
         shown(updater.stage, on: prefs.showsUpdateReady, hidden: prefs.updateHiddenBuild)
+            ?? shown(released: ReleaseCheck.shared.newer, on: prefs.showsUpdateReady, hiddenTag: ReleaseCheck.shared.hiddenTag)
     }
 
-    static func title(_ kind: Kind) -> String { kind == .ready ? "Update ready" : "Update available" }
-    static func button(_ kind: Kind) -> String { kind == .ready ? "Restart" : "Install" }
+    static func title(_ kind: Kind) -> String {
+        switch kind {
+        case .ready: return "Update ready"
+        case .waiting: return "Update available"
+        case .released: return "New version"
+        }
+    }
+
+    static func button(_ kind: Kind) -> String {
+        switch kind {
+        case .ready: return "Restart"
+        case .waiting: return "Install"
+        case .released: return "Download"
+        }
+    }
+
+    static func help(_ kind: Kind) -> String {
+        switch kind {
+        case .ready: return "A new version of Sero is ready. Restart to use it, or it starts the next time you open Sero."
+        case .waiting: return "A new version of Sero is out. Install fetches it; it starts at the next launch."
+        case .released: return "A new version of Sero is out. Download opens its page on GitHub; install it as you did the first time."
+        }
+    }
 
     @MainActor
     static func act(_ kind: Kind) {
         switch kind {
         case .ready: Updater.shared.relaunch()
         case .waiting: Updater.shared.install()
+        case .released: ReleaseCheck.shared.download()
+        }
+    }
+
+    /// × or Hide: until a newer build, or a newer release, comes.
+    @MainActor
+    static func hide(_ shown: (kind: Kind, build: Int), _ prefs: Preferences) {
+        if shown.kind == .released {
+            ReleaseCheck.shared.hiddenTag = ReleaseCheck.shared.newer?.tag ?? ""
+        } else {
+            prefs.updateHiddenBuild = shown.build
         }
     }
 }
@@ -59,6 +103,7 @@ struct UpdateNoticeRow: View {
     @Environment(\.greys) private var greys
     @ObservedObject var prefs: Preferences
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var releases = ReleaseCheck.shared
 
     @State private var hovering = false
 
@@ -80,7 +125,7 @@ struct UpdateNoticeRow: View {
                 }
                 Spacer(minLength: 0)
                 if hovering {
-                    UpdateNoticeCross { prefs.updateHiddenBuild = shown.build }
+                    UpdateNoticeCross { UpdateNotice.hide(shown, prefs) }
                         .transition(.opacity)
                 }
                 CardButton(title: UpdateNotice.button(shown.kind)) { UpdateNotice.act(shown.kind) }
@@ -101,11 +146,9 @@ struct UpdateNoticeRow: View {
             .onHover { hovering = $0 }
             .contextMenu {
                 Button(UpdateNotice.button(shown.kind)) { UpdateNotice.act(shown.kind) }
-                Button("Hide") { prefs.updateHiddenBuild = shown.build }
+                Button("Hide") { UpdateNotice.hide(shown, prefs) }
             }
-            .help(shown.kind == .ready
-                  ? "A new version of Sero is ready. Restart to use it, or it starts the next time you open Sero."
-                  : "A new version of Sero is out. Install fetches it; it starts at the next launch.")
+            .help(UpdateNotice.help(shown.kind))
             .animation(Motion.quick, value: hovering)
         }
     }
@@ -126,6 +169,7 @@ struct UpdateNoticeRow: View {
 struct UpdateNoticePill: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var releases = ReleaseCheck.shared
 
     @State private var hovering = false
 
@@ -152,11 +196,9 @@ struct UpdateNoticePill: View {
             .onHover { hovering = $0 }
             .contextMenu {
                 Button(UpdateNotice.button(shown.kind)) { UpdateNotice.act(shown.kind) }
-                Button("Hide") { prefs.updateHiddenBuild = shown.build }
+                Button("Hide") { UpdateNotice.hide(shown, prefs) }
             }
-            .help(shown.kind == .ready
-                  ? "A new version of Sero is ready. Click to restart and use it."
-                  : "A new version of Sero is out. Click to install it.")
+            .help(UpdateNotice.help(shown.kind))
             .animation(Motion.quick, value: hovering)
         }
     }

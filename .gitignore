@@ -14,3 +14,6 @@ __pycache__/
 *.p12
 *.mobileprovision
 linkedin-screenshots/
+
+# Release notes drafted for a GitHub release, pasted there by hand.
+RELEASE_NOTES_*.md

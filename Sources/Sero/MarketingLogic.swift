@@ -1122,3 +1122,254 @@ enum QR {
         return context.makeImage()
     }
 }
+
+// MARK: - Speed
+
+/// Google PageSpeed Insights (API v5), read into what the Speed tab shows.
+/// Asked only from the tab's Check speed button: it sends the page's
+/// address to Google, which loads the page itself on its own machines.
+enum PageSpeed {
+    enum Strategy: String, CaseIterable, Identifiable {
+        case mobile, desktop
+        var id: String { rawValue }
+        var title: String { rawValue.capitalized }
+    }
+
+    struct Metric: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let value: String
+        let level: SEOCheck.Level
+    }
+
+    struct Opportunity: Equatable, Identifiable {
+        let id: String
+        let title: String
+        /// "≈1.2 s" or "≈340 KB", what Lighthouse thinks fixing it saves.
+        let savings: String
+    }
+
+    struct Report: Equatable {
+        let strategy: Strategy
+        /// Lighthouse's performance score, 0–100; nil when the run had none.
+        let score: Int?
+        let lab: [Metric]
+        /// Chrome's real visitors over the last 28 days (loadingExperience);
+        /// empty when Google hasn't enough of them.
+        let field: [Metric]
+        /// The field data is the whole site's, not enough for this page alone.
+        let fieldIsSite: Bool
+        let opportunities: [Opportunity]
+    }
+
+    enum Failure: Error, Equatable {
+        /// Too many checks without a key (Google allows a few a minute).
+        case quota
+        /// The page isn't on the public internet, or Google couldn't load it.
+        case notPublic(String)
+        case badKey
+        case other(String)
+
+        var message: String {
+            switch self {
+            case .quota:
+                return "Google's free checks are used up for now. Wait a minute, or add a free API key in Settings › Browsing › Pages › Marketing tools."
+            case .notPublic(let why):
+                return "Google couldn't load this page" + (why.isEmpty ? "" : " (\(why))") + ". PageSpeed checks only public pages: not ones behind a sign-in, on this Mac or on a private network."
+            case .badKey:
+                return "Google refused the PageSpeed API key. Check it in Settings › Browsing › Pages › Marketing tools, or remove it to check without one."
+            case .other(let message):
+                return "PageSpeed didn't answer: \(message)"
+            }
+        }
+    }
+
+    /// The address to ask, or nil for a page Google can't reach anyway, so
+    /// a local or private address is never sent.
+    static func request(for page: URL, strategy: Strategy, key: String?) -> URL? {
+        guard isPublic(page) else { return nil }
+        var parts = URLComponents(string: "https://www.googleapis.com/pagespeedonline/v5/runPagespeed")!
+        parts.queryItems = [URLQueryItem(name: "url", value: page.absoluteString),
+                            URLQueryItem(name: "strategy", value: strategy.rawValue),
+                            URLQueryItem(name: "category", value: "performance")]
+        if let key = key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            parts.queryItems?.append(URLQueryItem(name: "key", value: key))
+        }
+        // A page address with + or & in its query must reach Google whole.
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.url
+    }
+
+    /// http(s) on a name or address the internet can reach: not localhost,
+    /// .local, .test, or a private, loopback or link-local IP.
+    static func isPublic(_ page: URL) -> Bool {
+        guard let scheme = page.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = page.host?.lowercased(), !host.isEmpty else { return false }
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".test")
+            || host.hasSuffix(".internal") || host.hasSuffix(".lan") || !host.contains(".") && !host.contains(":") { return false }
+        if host.contains(":") { return !(host == "::1" || host.hasPrefix("fe80") || host.hasPrefix("fc") || host.hasPrefix("fd")) }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        if octets.count == 4 {
+            switch (octets[0], octets[1]) {
+            case (10, _), (127, _), (0, _), (169, 254), (192, 168): return false
+            case (172, 16...31), (100, 64...127): return false
+            default: return true
+            }
+        }
+        return true
+    }
+
+    /// Lighthouse's lab metrics, in the order PageSpeed's own page shows them.
+    static let labAudits: [(id: String, title: String)] = [
+        ("largest-contentful-paint", "Largest Contentful Paint (LCP)"),
+        ("cumulative-layout-shift", "Cumulative Layout Shift (CLS)"),
+        ("total-blocking-time", "Total Blocking Time (TBT)"),
+        ("first-contentful-paint", "First Contentful Paint (FCP)"),
+        ("speed-index", "Speed Index"),
+    ]
+
+    /// The three Core Web Vitals, as CrUX names them.
+    static let fieldMetrics: [(id: String, title: String)] = [
+        ("LARGEST_CONTENTFUL_PAINT_MS", "Largest Contentful Paint (LCP)"),
+        ("INTERACTION_TO_NEXT_PAINT", "Interaction to Next Paint (INP)"),
+        ("CUMULATIVE_LAYOUT_SHIFT_SCORE", "Cumulative Layout Shift (CLS)"),
+    ]
+
+    /// A response, good or not: `status` is the HTTP status.
+    static func parse(_ data: Data, status: Int, strategy: Strategy) -> Result<Report, Failure> {
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if let error = json["error"] as? [String: Any] ?? (status == 200 ? nil : [:]) {
+            return .failure(failure(error, status: status))
+        }
+        guard let lighthouse = json["lighthouseResult"] as? [String: Any] else {
+            return .failure(.other("no Lighthouse result"))
+        }
+        // A run that couldn't load the page still answers 200, with the
+        // reason in runtimeError.
+        if let runtime = lighthouse["runtimeError"] as? [String: Any], let code = runtime["code"] as? String, code != "NO_ERROR" {
+            return .failure(.notPublic(code))
+        }
+        let categories = lighthouse["categories"] as? [String: Any]
+        let performance = categories?["performance"] as? [String: Any]
+        let score = (performance?["score"] as? Double).map { Int(($0 * 100).rounded()) }
+        let audits = lighthouse["audits"] as? [String: Any] ?? [:]
+
+        let lab: [Metric] = labAudits.compactMap { audit in
+            guard let found = audits[audit.id] as? [String: Any] else { return nil }
+            let value = (found["displayValue"] as? String ?? "–").replacingOccurrences(of: "\u{a0}", with: " ")
+            return Metric(id: audit.id, title: audit.title, value: value, level: level(lighthouse: found["score"] as? Double))
+        }
+
+        let experience = json["loadingExperience"] as? [String: Any] ?? [:]
+        let metrics = experience["metrics"] as? [String: Any] ?? [:]
+        let field: [Metric] = fieldMetrics.compactMap { metric in
+            guard let found = metrics[metric.id] as? [String: Any], let percentile = found["percentile"] as? Double else { return nil }
+            let value = metric.id == "CUMULATIVE_LAYOUT_SHIFT_SCORE"
+                ? String(format: "%.2f", percentile / 100)   // CrUX gives CLS × 100
+                : duration(ms: percentile)
+            return Metric(id: metric.id, title: metric.title, value: value, level: level(crux: found["category"] as? String))
+        }
+
+        return .success(Report(strategy: strategy, score: score, lab: lab, field: field,
+                               fieldIsSite: experience["origin_fallback"] as? Bool ?? false,
+                               opportunities: opportunities(audits)))
+    }
+
+    private static func failure(_ error: [String: Any], status: Int) -> Failure {
+        let message = error["message"] as? String ?? ""
+        let reason = error["status"] as? String ?? ""
+        let code = error["code"] as? Int ?? status
+        let lower = message.lowercased()
+        if code == 429 || reason == "RESOURCE_EXHAUSTED" || lower.contains("quota") { return .quota }
+        if lower.contains("api key") || reason == "PERMISSION_DENIED" && lower.contains("key") { return .badKey }
+        // "Lighthouse returned error: FAILED_DOCUMENT_REQUEST. …": the code
+        // alone says it.
+        if let range = message.range(of: #"[A-Z][A-Z_]{4,}"#, options: .regularExpression),
+           lower.contains("lighthouse") || lower.contains("unable to") || lower.contains("document") {
+            return .notPublic(String(message[range]))
+        }
+        if lower.contains("unable to process") || lower.contains("failed to load") { return .notPublic("") }
+        return .other(message.isEmpty ? "HTTP \(code)" : message)
+    }
+
+    /// What Lighthouse would save most time with, worst first: audits that
+    /// fall short (score under 0.9) and name a saving, in milliseconds
+    /// (older runs: details.overallSavingsMs; newer insights: metricSavings)
+    /// or else in bytes.
+    static func opportunities(_ audits: [String: Any], count: Int = 5) -> [Opportunity] {
+        var found: [(Opportunity, ms: Double, bytes: Double)] = []
+        for (id, value) in audits {
+            guard let audit = value as? [String: Any], let title = audit["title"] as? String else { continue }
+            guard let score = audit["score"] as? Double, score < 0.9 else { continue }
+            if labAudits.contains(where: { $0.id == id }) { continue }
+            let details = audit["details"] as? [String: Any] ?? [:]
+            let saved = audit["metricSavings"] as? [String: Any] ?? [:]
+            let ms = max(details["overallSavingsMs"] as? Double ?? 0,
+                         saved["LCP"] as? Double ?? 0, saved["FCP"] as? Double ?? 0, saved["TBT"] as? Double ?? 0)
+            let bytes = details["overallSavingsBytes"] as? Double ?? 0
+            guard ms > 0 || bytes > 0 else { continue }
+            let savings = ms > 0 ? "≈" + duration(ms: ms) : "≈" + size(bytes: bytes)
+            found.append((Opportunity(id: id, title: title, savings: savings), ms, bytes))
+        }
+        return found.sorted { a, b in a.ms != b.ms ? a.ms > b.ms : a.bytes != b.bytes ? a.bytes > b.bytes : a.0.id < b.0.id }
+            .prefix(count).map(\.0)
+    }
+
+    /// Lighthouse's own bands: 0.9 and up passes, 0.5 needs work.
+    static func level(lighthouse score: Double?) -> SEOCheck.Level {
+        guard let score else { return .info }
+        return score >= 0.9 ? .good : score >= 0.5 ? .warn : .bad
+    }
+
+    static func level(crux category: String?) -> SEOCheck.Level {
+        switch category {
+        case "FAST": return .good
+        case "AVERAGE": return .warn
+        case "SLOW": return .bad
+        default: return .info
+        }
+    }
+
+    /// The chip's word for a field metric: CrUX's own three.
+    static func cruxLabel(_ level: SEOCheck.Level) -> String {
+        switch level {
+        case .good: return "Fast"
+        case .warn: return "Average"
+        case .bad: return "Slow"
+        case .info: return "–"
+        }
+    }
+
+    static func duration(ms: Double) -> String {
+        ms >= 1000 ? String(format: "%.1f s", ms / 1000) : "\(Int(ms.rounded())) ms"
+    }
+
+    static func size(bytes: Double) -> String {
+        if bytes >= 1_000_000 { return String(format: "%.1f MB", bytes / 1_000_000) }
+        return "\(max(1, Int((bytes / 1000).rounded()))) KB"
+    }
+}
+
+/// This Mac's own timings for the page in front, from its Performance API
+/// (MarketingPanel.timingScript): measured here, for this visit, so warm
+/// caches and a fast connection show. Nothing is sent anywhere.
+struct LocalTimings: Equatable {
+    let lines: [(title: String, value: String)]
+
+    static func == (a: LocalTimings, b: LocalTimings) -> Bool {
+        a.lines.map(\.title) == b.lines.map(\.title) && a.lines.map(\.value) == b.lines.map(\.value)
+    }
+
+    static func build(from facts: [String: Any]) -> LocalTimings? {
+        func number(_ key: String) -> Double? { (facts[key] as? Double).flatMap { $0 > 0 ? $0 : nil } }
+        var lines: [(String, String)] = []
+        if let load = number("load") { lines.append(("Load time", PageSpeed.duration(ms: load))) }
+        else if number("ready") != nil { lines.append(("Load time", "Still loading")) }
+        if let ready = number("ready") { lines.append(("Page ready (DOMContentLoaded)", PageSpeed.duration(ms: ready))) }
+        if let first = number("firstByte") { lines.append(("First byte", PageSpeed.duration(ms: first))) }
+        if let paint = number("fcp") { lines.append(("First paint with content", PageSpeed.duration(ms: paint))) }
+        if let bytes = number("bytes") { lines.append(("Transferred", PageSpeed.size(bytes: bytes))) }
+        if let requests = facts["requests"] as? Int, requests > 0 { lines.append(("Requests", "\(requests)")) }
+        return lines.isEmpty ? nil : LocalTimings(lines: lines)
+    }
+}

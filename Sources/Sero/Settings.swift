@@ -19,6 +19,7 @@ struct SettingsPanel: View {
     @Environment(\.asTab) private var asTab
 
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var releases = ReleaseCheck.shared
     @ObservedObject private var shield = Shield.shared
     @ObservedObject private var sync = Sync.shared
     @ObservedObject private var icloud = ICloudSync.shared
@@ -811,6 +812,7 @@ struct SettingsPanel: View {
         case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "pages.capture": Switch(on: $prefs.capturesPages)
         case "marketing.tools": Switch(on: $prefs.marketing)
+        case "marketing.pagespeedKey": PageSpeedKeyBox()
         case "pages.capture.copyOnly": Switch(on: $prefs.copiesCapturesOnly)
         case "sites.styles": SiteStylesControl(prefs: prefs)
         case "autocorrect": Switch(on: $prefs.autocorrect)
@@ -929,6 +931,7 @@ struct SettingsPanel: View {
         case "updates.version": versionControl
         case "updates.auto": Switch(on: $prefs.installsUpdates)
         case "updates.notice": Switch(on: $prefs.showsUpdateReady)
+        case "updates.github": Switch(on: $prefs.checksForNewVersions)
         case "about.feedback": Pill("Send Feedback") { Links.writeFeedback() }
         case "about.notes": Pill("What's New…") { browser.lead(to: InternalPage(.notes)) }
         case "developer.local": Switch(on: $prefs.developerLocal)
@@ -1211,7 +1214,7 @@ struct SettingsPanel: View {
     /// in place; with none, it is simply this one.
     private var versionTitle: String {
         switch updater.stage {
-        case .none: return "Updates"
+        case .none: return releases.newer.map { "Sero \($0.version) is out" } ?? "Sero \(Updater.version)"
         case .fetching(let next): return "Sero \(next.version) is downloading…"
         case .ready(let next): return "Sero \(next.version) is ready"
         case .offered(let next), .waiting(let next): return "Sero \(next.version) is out"
@@ -1220,6 +1223,11 @@ struct SettingsPanel: View {
 
     private var versionDetail: String {
         switch updater.stage {
+        case .none where !Updater.hasOwnFeed:
+            if releases.newer != nil { return "Download opens its page on GitHub. Install it as you did the first time" }
+            let when = releases.lastChecked.map { "Checked \($0.formatted(.relative(presentation: .named)))" }
+            guard prefs.checksForNewVersions else { return when.map { $0 + ". The daily check is off" } ?? "The daily check is off" }
+            return when.map { $0 + ", once a day on its own" } ?? "Checked once a day on its own"
         case .none:
             return updater.lastChecked.map { "Checked \($0.formatted(.relative(presentation: .named))), every hour on its own" }
                 ?? "Checked every hour on its own"
@@ -1237,6 +1245,22 @@ struct SettingsPanel: View {
     @ViewBuilder
     private var versionControl: some View {
         switch updater.stage {
+        case .none where !Updater.hasOwnFeed:
+            // GitHub's latest release, until Sero has a feed of its own.
+            if releases.newer != nil {
+                Pill("Download", filled: true) { releases.download() }
+            } else {
+                Pill(releases.checking ? "Checking…" : "Check now") {
+                    releases.check(byHand: true) { outcome in
+                        switch outcome {
+                        case .some(.none): browser.announce("This is the latest one")
+                        case .none: browser.announce("Sero couldn't reach GitHub to check")
+                        case .some(.some): break
+                        }
+                    }
+                }
+                .disabled(releases.checking)
+            }
         case .none:
             Pill(updater.checking ? "Checking…" : "Check now") {
                 updater.check { found in
