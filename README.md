@@ -34,15 +34,23 @@ By Suraj Bagal · macOS 14 or later · free · open source
 - **Bookmarks, history and downloads**, each a searchable panel one keystroke
   away. Light, dark, or the Mac's own.
 - **Marketing tools** (new in Sero, off until you turn them on in Settings ›
-  Browsing › Pages). `⌥⇧⌘M` opens a panel for the page in front:
+  Browsing › Pages). `⌥⇧⌘M` opens a panel for the page in front, with its
+  SEO and GEO scores and what to fix first, copied as a report in one click:
   - **SEO**: title and description length, headings, canonical, robots,
     hreflang, alt text, links, structured data and social tags.
+  - **GEO** (AI search readiness): which AI crawlers robots.txt lets in
+    (GPTBot, ClaudeBot, PerplexityBot, Google-Extended and more), llms.txt,
+    how much text is there without JavaScript, structured data, answer-ready
+    content, author and dates.
   - **Tags**: which of GTM, GA4, Google Ads, Meta, LinkedIn, TikTok,
     Microsoft, Pinterest, Snap, X, Hotjar and Clarity are on the page, the
     hits they send, and the dataLayer. One click lets a site's tags through
     the ad blocker, for testing.
   - **SERP**: Google's results as someone in a chosen city sees them,
     numbered, your domain outlined, saved as CSV.
+  - **UTM**: campaign links from saved templates, tidied, as a QR code; a
+    checker for any link's utm_ values; and Copy Link with UTM… in a link's
+    right-click menu.
 
 ## Privacy
 

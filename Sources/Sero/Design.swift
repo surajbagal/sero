@@ -32,6 +32,9 @@ enum Palette {
                                           startPoint: .leading, endPoint: .trailing)
     static let safe = Color(nsColor: NS.safe)           // green-700 · green-400
     static let unsafe = Color(nsColor: NS.unsafe)       // amber-700 · amber-400
+    /// A problem, where amber is only a warning: the marketing panel's
+    /// red chips and scores under 50.
+    static let danger = Color(nsColor: NS.danger)       // red-600 · red-400
 
     /// The same colours for the AppKit corners of the app — a text field's
     /// ink, a window's background — which want an NSColor and keep it.
@@ -50,6 +53,7 @@ enum Palette {
         static let accentEnd = tint(light: (0.23, 0.51, 0.96), dark: (0.38, 0.62, 1.0))
         static let safe = tint(light: (0.08, 0.50, 0.24), dark: (0.29, 0.87, 0.50))
         static let unsafe = tint(light: (0.71, 0.33, 0.04), dark: (0.98, 0.75, 0.14))
+        static let danger = tint(light: (0.86, 0.15, 0.15), dark: (0.97, 0.44, 0.44))
 
         private static func tint(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> NSColor {
             NSColor(name: nil) { appearance in

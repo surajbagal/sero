@@ -2775,6 +2775,18 @@ final class PageView: WKWebView {
                 clean.action = #selector(copyCleanLink(_:))
                 menu.insertItem(clean, at: index + 1)
             }
+            // Copy Link with UTM…: with the marketing tools on, the link
+            // in the UTM tab, to build a campaign link from (MarketingPanel).
+            // After Copy Clean Link, as the other way to copy it.
+            if Shared.prefs.marketing, let utm = item.copy() as? NSMenuItem {
+                copyLink = (item.target, item.action)
+                utm.title = "Copy Link with UTM…"
+                utm.identifier = NSUserInterfaceItemIdentifier("SeroCopyLinkWithUTM")
+                utm.target = self
+                utm.action = #selector(copyLinkWithUTM(_:))
+                let at = menu.items.firstIndex { $0.identifier?.rawValue == "SeroCopyCleanLink" }.map { $0 + 1 } ?? index + 1
+                menu.insertItem(utm, at: at)
+            }
         } else if let url, CleanLink.clean(url) != url,
                   let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierReload" }) {
             let clean = NSMenuItem(title: "Copy Clean Link", action: #selector(copyCleanPage(_:)), keyEquivalent: "")
@@ -2910,6 +2922,14 @@ final class PageView: WKWebView {
         let count = NSPasteboard.general.changeCount
         NSApp.sendAction(action, to: copyLink.target, from: item)
         CleanLink.rewrite(since: count)
+    }
+
+    /// WebKit's Copy Link, then the link it copied in the UTM tab.
+    @objc private func copyLinkWithUTM(_ item: NSMenuItem) {
+        guard let action = copyLink.action else { return }
+        let count = NSPasteboard.general.changeCount
+        NSApp.sendAction(action, to: copyLink.target, from: item)
+        MarketingPanel.utmFromCopiedLink(since: count, browser: browser)
     }
 
     @objc private func copyCleanPage(_ item: NSMenuItem) {

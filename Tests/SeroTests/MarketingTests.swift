@@ -148,4 +148,277 @@ final class MarketingTests: XCTestCase {
         XCTAssertEqual(csv, "\"Position\",\"Title\",\"URL\",\"Domain\",\"Query\",\"Location\"\r\n"
                        + "\"1\",\"Shoes \"\"Sale\"\"\",\"https://shop.com/a\",\"shop.com\",\"shoes, men\",\"Mumbai\"\r\n")
     }
+
+    // MARK: Scores and reports
+
+    func testSEOScoreCountsPassesWholeWarningsHalfAndSkipsInfo() {
+        let lines = [SEOCheck(id: "a", title: "A", value: "", level: .good, note: ""),
+                     SEOCheck(id: "b", title: "B", value: "", level: .warn, note: ""),
+                     SEOCheck(id: "c", title: "C", value: "", level: .bad, note: ""),
+                     SEOCheck(id: "d", title: "D", value: "", level: .info, note: "")]
+        XCTAssertEqual(MarketingScore.score(lines), 50)
+        XCTAssertNil(MarketingScore.score([lines[3]]))
+        XCTAssertEqual(MarketingScore.band(80), .good)
+        XCTAssertEqual(MarketingScore.band(79), .warn)
+        XCTAssertEqual(MarketingScore.band(50), .warn)
+        XCTAssertEqual(MarketingScore.band(49), .bad)
+        // A real page's checks give a score in range.
+        let score = MarketingScore.score(SEOReport.checks(from: ["title": "Running Shoes for Men – Free Delivery | Shop"])) ?? -1
+        XCTAssert((0...100).contains(score))
+    }
+
+    func testFixFirstPutsProblemsBeforeWarningsAndReportReadsPlainly() {
+        let lines = [SEOCheck(id: "w1", title: "W1", value: "v", level: .warn, note: "warn one"),
+                     SEOCheck(id: "g", title: "G", value: "v", level: .good, note: ""),
+                     SEOCheck(id: "b1", title: "B1", value: "v", level: .bad, note: "bad one"),
+                     SEOCheck(id: "w2", title: "W2", value: "v", level: .warn, note: ""),
+                     SEOCheck(id: "b2", title: "B2", value: "v", level: .bad, note: "bad two")]
+        XCTAssertEqual(MarketingScore.fixFirst(lines).map(\.id), ["b1", "b2", "w1"])
+        XCTAssertEqual(lines[3].fix, "W2: v")
+        let text = MarketingScore.report(kind: "SEO", score: 62, host: "shop.com", title: "Shop", url: "https://shop.com/",
+                                         sections: [("Basics", lines)])
+        XCTAssert(text.hasPrefix("SEO report: shop.com\nShop\nhttps://shop.com/\nSEO score: 62/100\n"))
+        XCTAssert(text.contains("Fix these first\n1. B1: bad one\n2. B2: bad two\n3. W1: warn one\n"))
+        XCTAssert(text.contains("- [Problem] B1: v (bad one)"))
+        XCTAssert(text.contains("- [Good] G: v\n"))
+    }
+
+    // MARK: robots.txt
+
+    func testRobotsGroupsAndStarFallback() {
+        let robots = Robots("""
+        # comment
+        User-agent: GPTBot
+        User-agent: CCBot
+        Disallow: /
+
+        User-agent: *
+        Disallow: /private/
+        Sitemap: https://shop.com/sitemap.xml
+
+        User-agent: ClaudeBot/1.0
+        Allow: /
+        """)
+        XCTAssertEqual(robots.groups.count, 3)
+        XCTAssertFalse(robots.allows("GPTBot", path: "/a"))
+        XCTAssertFalse(robots.allows("ccbot", path: "/a"))
+        XCTAssertTrue(robots.allows("ClaudeBot", path: "/private/x"))
+        XCTAssertTrue(robots.allows("PerplexityBot", path: "/a"))
+        XCTAssertFalse(robots.allows("PerplexityBot", path: "/private/x"))
+        XCTAssertTrue(robots.allows("GPTBot", path: "/robots.txt"))
+        XCTAssertEqual(robots.access("GPTBot", path: "/a"), .blocked)
+        XCTAssertEqual(robots.access("Bingbot", path: "/a"), .allowed)
+    }
+
+    func testRobotsLongestMatchWinsAndAllowWinsATie() {
+        let robots = Robots("""
+        User-agent: *
+        Disallow: /shop
+        Allow: /shop/sale
+        Disallow: /page
+        Allow: /page
+        """)
+        XCTAssertFalse(robots.allows("x", path: "/shop/shoes"))
+        XCTAssertTrue(robots.allows("x", path: "/shop/sale/1"))
+        XCTAssertTrue(robots.allows("x", path: "/page"))
+        // Only some of the site open: allowed here, not at the front.
+        let some = Robots("User-agent: GPTBot\nDisallow: /\nAllow: /blog/\n")
+        XCTAssertEqual(some.access("GPTBot", path: "/blog/post"), .partly)
+        XCTAssertEqual(some.access("GPTBot", path: "/about"), .blocked)
+    }
+
+    func testRobotsWildcardsAndEndAnchor() {
+        XCTAssertTrue(Robots.matches("/*.php$", "/index.php"))
+        XCTAssertFalse(Robots.matches("/*.php$", "/index.php?x=1"))
+        XCTAssertTrue(Robots.matches("/*.php", "/index.php?x=1"))
+        XCTAssertTrue(Robots.matches("/fish*", "/fish.html"))
+        XCTAssertFalse(Robots.matches("/fish", "/Fish"))
+        XCTAssertTrue(Robots.matches("/a$", "/a"))
+        XCTAssertFalse(Robots.matches("/a$", "/ab"))
+        XCTAssertTrue(Robots.matches("/a*$", "/abc"))
+        XCTAssertTrue(Robots.matches("*", "/anything"))
+        XCTAssertTrue(Robots.matches("/*/sale/*/end$", "/x/sale/y/end"))
+        XCTAssertFalse(Robots.matches("/*/sale/*/end$", "/x/sale/y/end/z"))
+        XCTAssertTrue(Robots.matches("/caf%C3%A9", "/café/menu"))
+        let robots = Robots("User-agent: *\nDisallow: /*?sort=\nDisallow: /*.pdf$\n")
+        XCTAssertFalse(robots.allows("x", path: "/list?sort=price"))
+        XCTAssertFalse(robots.allows("x", path: "/files/guide.pdf"))
+        XCTAssertTrue(robots.allows("x", path: "/files/guide.pdf?v=2"))
+    }
+
+    func testRobotsEdgeCases() {
+        // An empty Disallow allows everything; rules before any user-agent
+        // belong to nobody; no file at all blocks nothing.
+        XCTAssertTrue(Robots("User-agent: *\nDisallow:\n").allows("x", path: "/a"))
+        XCTAssertTrue(Robots("Disallow: /\nUser-agent: *\nAllow: /\n").allows("x", path: "/a"))
+        XCTAssertTrue(Robots("").allows("GPTBot", path: "/"))
+        // Two groups naming the same crawler are read together, and a
+        // crawler with its own group ignores the star group.
+        let robots = Robots("User-agent: GPTBot\nDisallow: /a\n\nUser-agent: *\nDisallow: /b\n\nUser-agent: gptbot\nDisallow: /c\n")
+        XCTAssertFalse(robots.allows("GPTBot", path: "/a"))
+        XCTAssertFalse(robots.allows("GPTBot", path: "/c"))
+        XCTAssertTrue(robots.allows("GPTBot", path: "/b"))
+        // Windows line ends, spaces and comments after a rule.
+        XCTAssertFalse(Robots("User-Agent : *\r\nDisallow : /x # private\r\n").allows("y", path: "/x/1"))
+    }
+
+    // MARK: GEO
+
+    private func fetched(_ body: String, status: Int = 200, type: String = "text/plain") -> [String: Any] {
+        ["status": status, "type": type, "body": body]
+    }
+
+    private func geoCheck(_ id: String, in report: GEOReport) -> SEOCheck? {
+        report.sections.flatMap(\.checks).first { $0.id == id }
+    }
+
+    func testGEOAccessReadsRobotsLlmsAndTheHTMLOnlyText() {
+        let report = GEOReport.build(from: [
+            "path": "/blog/post",
+            "robots": fetched("User-agent: GPTBot\nDisallow: /\n\nUser-agent: PerplexityBot\nDisallow: /blog/\n"),
+            "llms": fetched("# Shop\n> A shop."),
+            // A site of one page of JavaScript answers every address with it.
+            "llmsFull": fetched("<!doctype html><html>", type: "text/html"),
+            "robotsMeta": "index, noai",
+            "rawWords": 40, "renderedWords": 400,
+        ])
+        XCTAssertEqual(report.crawlers.first { $0.id == "GPTBot" }?.access, .blocked)
+        XCTAssertEqual(report.crawlers.first { $0.id == "PerplexityBot" }?.access, .blocked)
+        XCTAssertEqual(report.crawlers.first { $0.id == "ClaudeBot" }?.access, .allowed)
+        XCTAssertEqual(report.allowedCount, AICrawler.all.count - 2)
+        XCTAssertEqual(geoCheck("geo.search", in: report)?.level, .warn)
+        XCTAssertEqual(geoCheck("geo.training", in: report)?.level, .info)
+        XCTAssertEqual(geoCheck("geo.llms", in: report)?.value, "llms.txt")
+        XCTAssertEqual(geoCheck("geo.noai", in: report)?.level, .warn)
+        XCTAssertEqual(geoCheck("geo.nojs", in: report)?.level, .bad)
+        XCTAssertEqual(report.robotsNote, "From robots.txt, for this page.")
+
+        let missing = GEOReport.build(from: ["robots": fetched("", status: 404), "rawWords": 380, "renderedWords": 400])
+        XCTAssert(missing.crawlers.allSatisfy { $0.access == .allowed })
+        XCTAssertEqual(geoCheck("geo.search", in: missing)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.nojs", in: missing)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.llms", in: missing)?.level, .warn)
+        // Googlebot blocked is a problem whatever else is open.
+        let hidden = GEOReport.build(from: ["robots": fetched("User-agent: Googlebot\nDisallow: /\n")])
+        XCTAssertEqual(geoCheck("geo.search", in: hidden)?.level, .bad)
+    }
+
+    func testGEOReadsSchemaForOrganizationAuthorAndDates() {
+        let ld = """
+        {"@context":"https://schema.org","@graph":[
+          {"@type":"Organization","name":"Shop","logo":"https://shop.com/l.png","sameAs":["https://x.com/shop"]},
+          {"@type":"BlogPosting","headline":"Hi","author":{"@type":"Person","name":"Asha"},"datePublished":"2026-01-01",
+           "publisher":{"@type":"Organization","name":"Shop"}}]}
+        """
+        XCTAssertEqual(GEOReport.nodes(fromJSONLD: [ld, "not json"]).count, 4)
+        let report = GEOReport.build(from: ["jsonld": [ld], "h1Count": 1, "hasMain": true])
+        XCTAssertEqual(geoCheck("geo.schema", in: report)?.value, "Organization, Person, Article")
+        XCTAssertEqual(geoCheck("geo.org", in: report)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.h1", in: report)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.main", in: report)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.author", in: report)?.value, "In schema")
+        XCTAssertEqual(geoCheck("geo.dates", in: report)?.value, "Only published")
+
+        let bare = GEOReport.build(from: ["jsonld": [#"{"@type":"Dentist","name":"Dr A"}"#], "h1Count": 0,
+                                          "metaAuthor": "Asha", "publishedMeta": "2026-01-01", "modifiedMeta": "2026-02-01"])
+        XCTAssertEqual(geoCheck("geo.schema", in: bare)?.value, "LocalBusiness")
+        XCTAssertEqual(geoCheck("geo.org", in: bare)?.value, "Missing logo, sameAs")
+        XCTAssertEqual(geoCheck("geo.h1", in: bare)?.level, .bad)
+        XCTAssertEqual(geoCheck("geo.author", in: bare)?.value, "In meta")
+        XCTAssertEqual(geoCheck("geo.dates", in: bare)?.level, .good)
+    }
+
+    func testGEOAnswerReadyAndTrust() {
+        XCTAssertTrue(GEOReport.isQuestion("How much does it cost"))
+        XCTAssertTrue(GEOReport.isQuestion("Pricing?"))
+        XCTAssertFalse(GEOReport.isQuestion("Our prices"))
+        let report = GEOReport.build(from: [
+            "subheadings": ["What is homeopathy?", "Our clinic", "Timings", "Is it safe?"],
+            "faqHeading": true, "lists": 2, "tables": 0, "leadWords": 45,
+            "byline": true, "aboutLink": true, "contactLink": false,
+        ])
+        XCTAssertEqual(geoCheck("geo.questions", in: report)?.value, "2 of 4")
+        XCTAssertEqual(geoCheck("geo.questions", in: report)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.faq", in: report)?.value, "FAQ section")
+        XCTAssertEqual(geoCheck("geo.lists", in: report)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.summary", in: report)?.level, .good)
+        XCTAssertEqual(geoCheck("geo.about", in: report)?.value, "About only")
+        let none = GEOReport.build(from: ["leadWords": 0])
+        XCTAssertEqual(geoCheck("geo.summary", in: none)?.level, .bad)
+        XCTAssertEqual(geoCheck("geo.faq", in: none)?.level, .warn)
+        XCTAssertEqual(geoCheck("geo.summary", in: GEOReport.build(from: ["leadWords": 180]))?.level, .warn)
+        XCTAssertEqual(geoCheck("geo.summary", in: GEOReport.build(from: ["summaryBox": true]))?.level, .good)
+    }
+
+    func testGEOScoreWeighsTheFourSections() {
+        let good = SEOCheck(id: "g", title: "", value: "", level: .good, note: "")
+        let bad = SEOCheck(id: "b", title: "", value: "", level: .bad, note: "")
+        let report = GEOReport(crawlers: [], robotsNote: "", sections: [
+            GEOSection(name: "Access", weight: 30, checks: [good]),
+            GEOSection(name: "Understanding", weight: 25, checks: [bad]),
+            GEOSection(name: "Answer-ready", weight: 25, checks: [good]),
+            GEOSection(name: "Trust", weight: 20, checks: [bad]),
+        ])
+        XCTAssertEqual(report.score, 55)
+        let all = GEOReport.build(from: [:])
+        XCTAssertEqual(all.sections.map(\.weight), [30, 25, 25, 20])
+        XCTAssert((0...100).contains(all.score))
+    }
+
+    // MARK: UTM
+
+    func testUTMLinkIsBuiltReplacingOldUTMAndKeepingTheRest() {
+        var fields = UTMFields(source: "instagram", medium: "social", campaign: "diwali-offer-2026", content: "story-1")
+        XCTAssertEqual(UTM.link(base: "https://drakshatashomeopathy.com", fields: fields, tidy: false),
+                       "https://drakshatashomeopathy.com/?utm_source=instagram&utm_medium=social&utm_campaign=diwali-offer-2026&utm_content=story-1")
+        XCTAssertEqual(UTM.link(base: "shop.com/a?id=7&utm_source=old#top", fields: fields, tidy: false),
+                       "https://shop.com/a?id=7&utm_source=instagram&utm_medium=social&utm_campaign=diwali-offer-2026&utm_content=story-1#top")
+        fields.campaign = ""
+        XCTAssertNil(UTM.link(base: "https://shop.com", fields: fields, tidy: false))
+        XCTAssertNil(UTM.link(base: "ftp://shop.com", fields: UTMFields(source: "a", medium: "b", campaign: "c"), tidy: false))
+        XCTAssertNil(UTM.link(base: "", fields: UTMFields(source: "a", medium: "b", campaign: "c"), tidy: false))
+    }
+
+    func testUTMTidyAndEncoding() {
+        XCTAssertEqual(UTM.tidy("  Diwali   Offer 2026 "), "diwali-offer-2026")
+        let fields = UTMFields(source: "News Letter", medium: "email", campaign: "A&B + C=D")
+        XCTAssertEqual(UTM.link(base: "https://shop.com/", fields: fields, tidy: true),
+                       "https://shop.com/?utm_source=news-letter&utm_medium=email&utm_campaign=a%26b-%2B-c%3Dd")
+        XCTAssertEqual(UTM.link(base: "https://shop.com/", fields: fields, tidy: false),
+                       "https://shop.com/?utm_source=News%20Letter&utm_medium=email&utm_campaign=A%26B%20%2B%20C%3DD")
+    }
+
+    func testCheckingALinkWarnsOfCapitalsSpacesDuplicatesAndGaps() {
+        let checked = UTM.inspect("https://shop.com/?utm_source=Instagram&utm_medium=social&UTM_Campaign=big+sale&utm_medium=paid#x")
+        XCTAssertEqual(checked.params.map(\.key), ["utm_source", "utm_medium", "UTM_Campaign", "utm_medium"])
+        XCTAssertEqual(checked.params[0].warnings, ["Capital letter"])
+        XCTAssertEqual(checked.params[1].warnings, ["Duplicate"])
+        XCTAssertEqual(checked.params[2].value, "big sale")
+        XCTAssertEqual(checked.params[2].warnings, ["Key in capitals", "Space"])
+        XCTAssertEqual(checked.missing, [])
+        XCTAssertEqual(UTM.inspect("https://shop.com/?utm_source=x").missing, ["utm_medium", "utm_campaign"])
+        XCTAssertEqual(UTM.inspect("https://shop.com/").missing, ["utm_source", "utm_medium", "utm_campaign"])
+        XCTAssertEqual(UTM.inspect("").missing, [])
+    }
+
+    func testUTMTemplatesRoundTripAndReplaceByName() {
+        let one = UTMTemplate(name: "Insta", fields: UTMFields(source: "instagram", medium: "social", campaign: "diwali"))
+        let two = UTMTemplate(name: "Mail", fields: UTMFields(source: "newsletter", medium: "email", campaign: "nov", term: "shoes"))
+        var list = UTM.saving(two, into: UTM.saving(one, into: []))
+        XCTAssertEqual(UTM.templates(from: UTM.text(of: list)), list)
+        list = UTM.saving(UTMTemplate(name: "Insta", fields: UTMFields(source: "ig", medium: "social", campaign: "x")), into: list)
+        XCTAssertEqual(list.map(\.name), ["Insta", "Mail"])
+        XCTAssertEqual(list[0].fields.source, "ig")
+        XCTAssertEqual(UTM.templates(from: nil), [])
+        XCTAssertEqual(UTM.templates(from: "garbage"), [])
+    }
+
+    func testQRCodeIsASquarePNGWithAMargin() throws {
+        XCTAssertNil(QR.png(for: ""))
+        let image = try XCTUnwrap(QR.cgImage(for: "https://shop.com/?utm_source=instagram", scale: 4))
+        XCTAssertEqual(image.width, image.height)
+        XCTAssertEqual(image.width % 4, 0)
+        let png = try XCTUnwrap(QR.png(for: "https://shop.com/", scale: 4))
+        XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+    }
 }

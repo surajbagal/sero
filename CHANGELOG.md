@@ -6,6 +6,14 @@ write themselves.
 
 ## Unreleased
 
+- The Marketing panel, redesigned: the site and its SEO, GEO and page-speed
+  rings on a soft aurora strip, pill tabs, cards with Good / Needs work /
+  Problem chips, "Fix these first" with Copy report, and copy buttons for
+  canonicals and tag ids. New GEO tab (AI search readiness: AI crawlers in
+  robots.txt, llms.txt, text without JavaScript, schema, answer-ready content,
+  author and dates) and UTM tab (campaign links from saved templates, a QR
+  code, a link checker, and Copy Link with UTM… in a link's menu).
+
 ## 1.0.0 — 28 November 2026
 
 The first version of Sero.

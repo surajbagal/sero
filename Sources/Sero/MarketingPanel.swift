@@ -18,19 +18,26 @@ import WebKit
 //   blocker stops most of these tags on purpose; the tab says so and can
 //   turn the blocker off for that one site (the same switch as the site
 //   card's), so a client's tags can be tested.
+// - GEO: how ready the page is for AI search: which AI crawlers its
+//   robots.txt lets in, llms.txt, how much text is there without
+//   JavaScript, its structured data, answer-shaped content and who stands
+//   behind it, scored as "readiness".
 // - SERP: Google's results as someone in a chosen city would see them
 //   (gl, hl, uule; pws=0), numbered on the page, your domain outlined,
 //   saved as CSV.
+// - UTM: campaign links built from saved templates, checked, and as a QR
+//   code; a link's right-click menu opens it with that link.
 //
 // Nothing here sends anything anywhere: the SERP tab opens a Google search
-// in a tab, as typing it would.
+// in a tab, as typing it would, and the GEO tab fetches robots.txt,
+// llms.txt and the page's own HTML from the page's own site.
 
 @MainActor
 final class MarketingModel: ObservableObject {
     static let shared = MarketingModel()
 
     enum Pane: String, CaseIterable, Identifiable {
-        case seo = "SEO", tags = "Tags", serp = "SERP"
+        case seo = "SEO", geo = "GEO", tags = "Tags", serp = "SERP", utm = "UTM"
         var id: String { rawValue }
     }
 
@@ -39,8 +46,28 @@ final class MarketingModel: ObservableObject {
     @Published private(set) var pageHost = ""
     @Published private(set) var message: String?
 
+    @Published private(set) var pageAddress = ""
+    @Published private(set) var pageIcon: NSImage?
+
     @Published private(set) var checks: [SEOCheck] = []
     @Published private(set) var outline: [String] = []
+    var seoScore: Int? { checks.isEmpty ? nil : MarketingScore.score(checks) }
+
+    @Published private(set) var geo: GEOReport?
+    @Published private(set) var geoReading = false
+
+    /// The UTM tab's link: its base address follows the page in front until
+    /// one is typed or brought from a link's menu.
+    @Published var utmBase = ""
+    @Published var utmFollows = true
+    @Published var utm = UTMFields()
+    @Published var utmTidy = Store.settings.object(forKey: "marketing.utmTidy") as? Bool ?? true {
+        didSet { Store.settings.set(utmTidy, forKey: "marketing.utmTidy") }
+    }
+    @Published private(set) var templates = UTM.templates(from: Store.settings.string(forKey: "marketing.utmTemplates"))
+    @Published private(set) var templateName = ""
+    @Published var checkLink = ""
+    var utmLink: String? { UTM.link(base: utmBase, fields: utm, tidy: utmTidy) }
 
     @Published private(set) var found: [TagFound] = []
     @Published private(set) var hits: [TagHit] = []
@@ -77,6 +104,11 @@ final class MarketingModel: ObservableObject {
     private var opening: ((URL) -> Tab)?
     private var cleared = Set<String>()
     private var lastPage: URL?
+    /// The pages SEO and GEO were last read for: the rings show both
+    /// scores, so each is read once per page whatever tab is up, and again
+    /// only while its own tab is.
+    private var seoPage: URL?
+    private var geoPage: URL?
 
     var place: SERPPlace {
         let picked = SERP.places.first { $0.id == placeID } ?? SERP.places[0]
@@ -88,25 +120,41 @@ final class MarketingModel: ObservableObject {
     private var front: Browser { browser ?? Browsers.frontBrowser }
     private var tab: Tab? { front.active }
 
-    /// The tab in front, read again for the pane showing.
-    func refresh() {
+    /// The tab in front, read again for the pane showing. `force`: the
+    /// refresh button's, SEO and GEO read again even for the same page.
+    func refresh(force: Bool = false) {
         guard let tab, tab.isWeb, let page = tab.built else {
             pageTitle = ""
             pageHost = ""
-            message = "Open a web page to check it."
-            checks = []; outline = []; found = []; hits = []; dataLayer = ""; results = []
+            pageAddress = ""
+            pageIcon = nil
+            message = pane == .utm ? nil : "Open a web page to check it."
+            checks = []; outline = []; found = []; hits = []; dataLayer = ""; results = []; geo = nil
+            seoPage = nil; geoPage = nil
             return
         }
         let address = tab.pageAddress
-        if address != lastPage { cleared = []; lastPage = address }
+        if address != lastPage {
+            cleared = []
+            lastPage = address
+            checks = []; outline = []; geo = nil
+        }
+        if force { seoPage = nil; geoPage = nil }
         pageTitle = page.title ?? ""
         pageHost = address?.host ?? ""
+        pageAddress = address?.absoluteString ?? ""
+        pageIcon = tab.icon
+        if utmFollows, let address { utmBase = address.absoluteString }
         message = nil
         blockerOn = Shield.shared.enabled && !Shield.shared.isPaused(on: address?.host)
+        if pane == .seo || seoPage != address { seoPage = address; readSEO(page) }
+        // GEO fetches three files and the page again: once per page, or
+        // when the refresh button asks.
+        if geoPage != address { geoPage = address; readGEO(page) }
         switch pane {
-        case .seo: readSEO(page)
         case .tags: readTags(page)
         case .serp: if address?.host?.contains("google.") == true { markResults() }
+        case .seo, .geo, .utm: break
         }
     }
 
@@ -139,6 +187,112 @@ final class MarketingModel: ObservableObject {
                     self.message = "This page couldn't be read."
                 }
             }
+        }
+    }
+
+    /// The SEO tab's lines in the order and sections it shows them.
+    static let seoSections: [(name: String, ids: [String])] = [
+        ("Basics", ["title", "description", "h1", "lang", "viewport"]),
+        ("Indexing", ["robots", "canonical", "hreflang"]),
+        ("Content", ["alt", "words", "links"]),
+        ("Rich results and sharing", ["schema", "social"]),
+    ]
+
+    var seoGroups: [(name: String, checks: [SEOCheck])] {
+        let known = Set(Self.seoSections.flatMap(\.ids))
+        var groups = Self.seoSections.map { section in
+            (name: section.name, checks: section.ids.compactMap { id in checks.first { $0.id == id } })
+        }
+        groups[groups.count - 1].checks += checks.filter { !known.contains($0.id) }
+        return groups.filter { !$0.checks.isEmpty }
+    }
+
+    func copySEOReport() {
+        copy(MarketingScore.report(kind: "SEO", score: seoScore, host: pageHost, title: pageTitle, url: pageAddress, sections: seoGroups))
+    }
+
+    // MARK: GEO
+
+    private func readGEO(_ page: PageView) {
+        geoReading = true
+        page.callAsyncJavaScript(MarketingModel.geoScript, arguments: [:], in: nil, in: Web.world) { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.geoReading = false
+                switch result {
+                case .success(let value):
+                    self.geo = GEOReport.build(from: value as? [String: Any] ?? [:])
+                case .failure:
+                    if self.pane == .geo { self.message = "This page couldn't be read." }
+                }
+            }
+        }
+    }
+
+    func copyGEOReport() {
+        guard let geo else { return }
+        var text = MarketingScore.report(kind: "GEO", score: geo.score, host: pageHost, title: pageTitle, url: pageAddress,
+                                         sections: geo.sections.map { ($0.name, $0.checks) })
+        let crawlers = geo.crawlers.map { "- \($0.crawler.name): \($0.access.rawValue)" }.joined(separator: "\n")
+        text = text.replacingOccurrences(of: "\nAccess\n", with: "\nAccess\n" + crawlers + "\n")
+        copy(text)
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // MARK: UTM
+
+    /// A link's "Copy Link with UTM…": the UTM tab, with that link to build on.
+    func openUTM(for link: URL) {
+        utmFollows = false
+        utmBase = link.absoluteString
+        if pane != .utm { pane = .utm }
+    }
+
+    /// Back to the page in front as the base.
+    func followPage() {
+        utmFollows = true
+        utmBase = pageAddress
+    }
+
+    func pick(template name: String) {
+        templateName = name
+        if let template = templates.first(where: { $0.name == name }) { utm = template.fields }
+    }
+
+    func saveTemplate(named name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        templates = UTM.saving(UTMTemplate(name: name, fields: utm), into: templates)
+        templateName = name
+        Store.settings.set(UTM.text(of: templates), forKey: "marketing.utmTemplates")
+    }
+
+    func deleteTemplate() {
+        templates.removeAll { $0.name == templateName }
+        templateName = ""
+        Store.settings.set(UTM.text(of: templates), forKey: "marketing.utmTemplates")
+    }
+
+    /// A name to offer when saving: the values it holds.
+    var suggestedTemplateName: String {
+        [utm.source, utm.medium, utm.campaign].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    func saveQR() {
+        guard let link = utmLink, let png = QR.png(for: link) else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        let campaign = UTM.tidy(utm.campaign)
+        panel.nameFieldStringValue = "QR – \(campaign.isEmpty ? "link" : campaign).png"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        do {
+            try png.write(to: file)
+        } catch {
+            message = "Couldn't save: \(error.localizedDescription)"
         }
     }
 
@@ -359,6 +513,65 @@ final class MarketingModel: ObservableObject {
     };
     """#
 
+    /// The GEO facts, read in Sero's world. robots.txt, llms.txt and the
+    /// page's own HTML come from the page's own site, without cookies, as
+    /// a crawler would fetch them; the raw HTML's text is counted with its
+    /// scripts left out, as a crawler that runs no JavaScript reads it.
+    static let geoScript = #"""
+    const words = t => ((t || "").match(/\S+/g) || []).length;
+    const text = e => (e.innerText || e.textContent || "").replace(/\s+/g, " ").trim();
+    const meta = n => { const e = document.querySelector(`meta[name="${n}" i]`); return e ? (e.content || "") : ""; };
+    const prop = n => { const e = document.querySelector(`meta[property="${n}" i]`); return e ? (e.content || "") : ""; };
+    const get = async (path, limit) => {
+        try {
+            const r = await fetch(new URL(path, location.origin).href, { credentials: "omit", cache: "no-store", redirect: "follow" });
+            const body = (await r.text()).slice(0, limit);
+            return { status: r.status, type: r.headers.get("content-type") || "", body };
+        } catch (e) { return { status: 0, type: "", body: "" }; }
+    };
+    const path = location.pathname + location.search;
+    const [robots, llms, llmsFull, raw] = await Promise.all([
+        get("/robots.txt", 500000), get("/llms.txt", 4000), get("/llms-full.txt", 4000), get(path, 5000000)
+    ]);
+    let rawWords = -1;
+    if (raw.status >= 200 && raw.status < 400 && raw.body) {
+        try {
+            const doc = new DOMParser().parseFromString(raw.body, "text/html");
+            doc.querySelectorAll("script, style, template").forEach(e => e.remove());
+            rawWords = words(doc.body ? doc.body.textContent : "");
+        } catch (e) {}
+    }
+    const root = document.querySelector("main, [role=main]") || document.querySelector("article") || document.body;
+    const away = e => e.closest("nav, header, footer, aside");
+    const firstH2 = root.querySelector("h2");
+    const before = [...root.querySelectorAll("p")].filter(p => !away(p)
+        && (!firstH2 || (p.compareDocumentPosition(firstH2) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    const links = [...document.querySelectorAll("a[href]")];
+    return {
+        path,
+        robots, llms, llmsFull,
+        rawWords, renderedWords: words(document.body ? document.body.innerText : ""),
+        robotsMeta: meta("robots"),
+        jsonld: [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 40).map(s => s.textContent || ""),
+        h1Count: document.querySelectorAll("h1").length,
+        hasMain: !!document.querySelector("main, [role=main]"),
+        hasArticle: !!document.querySelector("article"),
+        subheadings: [...document.querySelectorAll("h2, h3")].map(text).filter(Boolean).slice(0, 200),
+        faqHeading: [...document.querySelectorAll("h1, h2, h3, h4, summary, dt")].some(h => /\bfaqs?\b|frequently asked/i.test(text(h)))
+            || !!document.querySelector('[id*="faq" i], [class*="faq" i]'),
+        lists: [...root.querySelectorAll("ul, ol")].filter(l => !away(l) && l.querySelectorAll(":scope > li").length >= 2).length,
+        tables: root.querySelectorAll("table").length,
+        leadWords: before.map(p => words(text(p))).find(n => n >= 12) || 0,
+        summaryBox: !!root.querySelector('[class*="summary" i], [id*="summary" i], [class*="tldr" i], [id*="tldr" i], [class*="takeaway" i], [id*="takeaway" i]'),
+        metaAuthor: meta("author"),
+        publishedMeta: prop("article:published_time"),
+        modifiedMeta: prop("article:modified_time") || prop("og:updated_time"),
+        byline: !!document.querySelector('[rel~="author"], [itemprop="author"], [class*="byline" i], [class*="author" i]'),
+        aboutLink: links.some(a => /about/i.test(a.pathname || "") || /^about\b/i.test(text(a))),
+        contactLink: links.some(a => /contact/i.test(a.pathname || "") || /^contact\b/i.test(text(a)))
+    };
+    """#
+
     /// The tags and their hits, read in the page's own world. The first
     /// call leaves a small recorder in the page (window.__seroTagHits) for
     /// fetch, XHR and sendBeacon; it goes when the page does.
@@ -537,6 +750,25 @@ enum MarketingPanel {
         show(for: browser)
     }
 
+    /// "Copy Link with UTM…" in a page's menu: WebKit's Copy Link has put
+    /// the link on the pasteboard (since `count`), and the UTM tab opens
+    /// with it.
+    static func utmFromCopiedLink(since count: Int, browser: Browser?, tries: Int = 20) {
+        let board = NSPasteboard.general
+        guard board.changeCount != count else {
+            if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    MainActor.assumeIsolated { utmFromCopiedLink(since: count, browser: browser, tries: tries - 1) }
+                }
+            }
+            return
+        }
+        let text = board.string(forType: .URL) ?? board.string(forType: .string)
+        guard let text, let link = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        MarketingModel.shared.openUTM(for: link)
+        show(for: browser ?? Browsers.frontBrowser)
+    }
+
     static func show(for browser: Browser) {
         let model = MarketingModel.shared
         model.browser = browser
@@ -548,7 +780,7 @@ enum MarketingPanel {
             return
         }
         let host = NSHostingView(rootView: MarketingView(model: model))
-        let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 640),
+        let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 700),
                            styleMask: [.titled, .closable, .resizable, .utilityWindow],
                            backing: .buffered, defer: false)
         made.title = "Marketing"
@@ -556,7 +788,7 @@ enum MarketingPanel {
         made.hidesOnDeactivate = true
         made.isReleasedWhenClosed = false
         made.contentView = host
-        made.minSize = NSSize(width: 360, height: 420)
+        made.minSize = NSSize(width: 380, height: 460)
         if let window = browser.window {
             let frame = window.frame
             made.setFrameTopLeftPoint(NSPoint(x: max(frame.minX, frame.maxX - 460), y: frame.maxY - 60))
@@ -573,249 +805,835 @@ enum MarketingPanel {
     }
 }
 
+// MARK: - the look
+//
+// As the approved mockup has it: the site and its scores on a soft aurora
+// strip, pill tabs, and the content as rounded cards on the window's quiet
+// ground, each line with a chip that says Good, Needs work or Problem.
+// Every colour is a Palette pair, so it reads in a light window and a dark.
+
+private enum MLook {
+    static func colour(_ level: SEOCheck.Level) -> Color {
+        switch level {
+        case .good: return Palette.safe
+        case .warn: return Palette.unsafe
+        case .bad: return Palette.danger
+        case .info: return Palette.accent
+        }
+    }
+
+    static func level(_ access: Robots.Access) -> SEOCheck.Level {
+        switch access {
+        case .allowed: return .good
+        case .partly: return .warn
+        case .blocked: return .bad
+        }
+    }
+
+    /// Sero's aurora (SpaceGradient.aurora), faint, behind the header.
+    static let aurora: LinearGradient = {
+        let strengths = [0.16, 0.11, 0.16]
+        let colours = SpaceGradient.aurora.colours.enumerated().map { index, hex in
+            colour(hex: hex).opacity(strengths[min(index, strengths.count - 1)])
+        }
+        return LinearGradient(colors: colours, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }()
+
+    private static func colour(hex: String) -> Color {
+        let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+        let value = UInt32(digits, radix: 16) ?? 0x808080
+        return Color(.sRGB, red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
+                     blue: Double(value & 0xFF) / 255)
+    }
+
+    static let title = Font.system(size: 12.5, weight: .semibold)
+    static let body = Font.system(size: 12)
+    static let small = Font.system(size: 11)
+    static let code = Font.system(size: 11, design: .monospaced)
+}
+
+private struct Chip: View {
+    let text: String
+    let level: SEOCheck.Level
+
+    init(_ text: String, _ level: SEOCheck.Level) {
+        self.text = text
+        self.level = level
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(MLook.colour(level))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(MLook.colour(level).opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+}
+
+private struct MCard<Content: View>: View {
+    var title: String? = nil
+    var outlined = false
+    var accessory: AnyView? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if title != nil || accessory != nil {
+                HStack(alignment: .center) {
+                    if let title { Text(title).font(MLook.title).foregroundStyle(Palette.ink) }
+                    Spacer(minLength: 8)
+                    accessory
+                }
+            }
+            content
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.ground)
+            .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(outlined ? Palette.accent.opacity(0.35) : Palette.hairline, lineWidth: outlined ? 1.5 : 1))
+    }
+}
+
+/// A small action in Sero's violet, for a card's corner: Copy report, Save
+/// as PNG…; says it is done for a moment after.
+private struct TextAction: View {
+    let title: String
+    var done: String? = nil
+    let action: () -> Void
+    @State private var shown = false
+
+    var body: some View {
+        Button {
+            action()
+            guard done != nil else { return }
+            shown = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { shown = false }
+        } label: {
+            Text(shown ? (done ?? title) : title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.accent)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A copy button beside a value worth pasting: a tag's id, a canonical.
+private struct CopyButton: View {
+    let value: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(copied ? Palette.safe : Palette.muted)
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Copy")
+    }
+}
+
+private struct Hairline: View {
+    var body: some View { Rectangle().fill(Palette.hairline).frame(height: 1) }
+}
+
+/// A check as a line: what, what was found, why it matters, and its chip.
+private struct CheckRow: View {
+    let check: SEOCheck
+    var copyable = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(check.title).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.ink)
+                if !check.value.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(check.value)
+                            .font(MLook.body)
+                            .foregroundStyle(Palette.ink.opacity(0.85))
+                            .lineLimit(3)
+                            .textSelection(.enabled)
+                        if copyable { CopyButton(value: check.value) }
+                    }
+                }
+                if !check.note.isEmpty {
+                    Text(check.note).font(MLook.small).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 6)
+            Chip(MarketingScore.label(check.level), check.level)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct CheckRows: View {
+    let checks: [SEOCheck]
+    var copyable: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
+                if index > 0 { Hairline() }
+                CheckRow(check: check, copyable: copyable.contains(check.id) && check.value != "Missing")
+            }
+        }
+    }
+}
+
+/// The top three problems, and the whole report to paste elsewhere.
+private struct FixCard: View {
+    let fixes: [SEOCheck]
+    let copy: () -> Void
+
+    var body: some View {
+        MCard(title: "Fix these first", outlined: true,
+             accessory: AnyView(TextAction(title: "Copy report", done: "Copied", action: copy))) {
+            if fixes.isEmpty {
+                Text("Nothing to fix: every check passes.").font(MLook.body).foregroundStyle(Palette.muted)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(fixes.enumerated()), id: \.element.id) { index, check in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(index + 1).").font(MLook.body.monospacedDigit()).foregroundStyle(MLook.colour(check.level))
+                        Text(check.fix).font(MLook.body).foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ScoreRing: View {
+    let label: String
+    let score: Int?
+    /// What it says without a score: "…" while reading, "Check" for one
+    /// not measured yet.
+    var placeholder = "…"
+    var dashed = false
+    var action: (() -> Void)?
+
+    var body: some View {
+        Button { action?() } label: {
+            VStack(spacing: 3) {
+                ZStack {
+                    Circle().stroke(Palette.hairline, lineWidth: 5)
+                    if let score {
+                        Circle()
+                            .trim(from: 0, to: CGFloat(max(2, score)) / 100)
+                            .stroke(MLook.colour(MarketingScore.band(score)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text("\(score)").font(.system(size: 15, weight: .bold).monospacedDigit()).foregroundStyle(Palette.ink)
+                    } else {
+                        if dashed {
+                            Circle().stroke(Palette.faint, style: StrokeStyle(lineWidth: 5, dash: [3, 3]))
+                        }
+                        Text(placeholder).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.muted)
+                    }
+                }
+                .frame(width: 50, height: 50)
+                .padding(2)
+                Text(label).font(MLook.small).foregroundStyle(Palette.muted).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.ground)
+                .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(Motion.settle, value: score)
+    }
+}
+
+/// A labelled field in the panel's own style.
+private struct MField: View {
+    var label = ""
+    @Binding var text: String
+    var placeholder = ""
+    var mono = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if !label.isEmpty { Text(label).font(MLook.small).foregroundStyle(Palette.muted) }
+            // The placeholder drawn by hand: a plain field's own takes the
+            // ink set for its text, and read as a value already filled in.
+            ZStack(alignment: .leading) {
+                if text.isEmpty {
+                    Text(placeholder).foregroundStyle(Palette.muted.opacity(0.75)).lineLimit(1).allowsHitTesting(false)
+                }
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Palette.ink)
+            }
+                .font(mono ? .system(size: 11.5, design: .monospaced) : .system(size: 12.5))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.ground))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.hairline))
+        }
+    }
+}
+
+private struct SwitchRow: View {
+    let label: String
+    @Binding var on: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label).font(MLook.body).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Switch(on: $on)
+        }
+    }
+}
+
+// MARK: - the panel's view
+
 struct MarketingView: View {
     @ObservedObject var model: MarketingModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.pageHost.isEmpty ? "No page" : model.pageHost)
-                        .font(.headline)
-                        .lineLimit(1)
-                    if !model.pageTitle.isEmpty {
-                        Text(model.pageTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        VStack(spacing: 0) {
+            Hero(model: model, rings: model.pane != .serp && model.pane != .utm)
+            Tabs(model: model)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let message = model.message {
+                        Text(message).font(MLook.body).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 2)
+                    }
+                    switch model.pane {
+                    case .seo: SEOPane(model: model)
+                    case .geo: GEOPane(model: model)
+                    case .tags: TagsPane(model: model)
+                    case .serp: SERPPane(model: model)
+                    case .utm: UTMPane(model: model)
                     }
                 }
-                Spacer()
-                Button {
-                    model.refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("Read the page in front again")
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Picker("", selection: $model.pane) {
-                ForEach(MarketingModel.Pane.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if let message = model.message {
-                Text(message).font(.callout).foregroundStyle(.secondary)
-            }
-            switch model.pane {
-            case .seo: SEOPane(model: model)
-            case .tags: TagsPane(model: model)
-            case .serp: SERPPane(model: model)
-            }
+            .background(Palette.frame)
         }
-        .padding(14)
-        .frame(minWidth: 360, minHeight: 420)
+        .background(Palette.ground)
+        .frame(minWidth: 380, minHeight: 460)
     }
 }
+
+private struct Hero: View {
+    @ObservedObject var model: MarketingModel
+    let rings: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.ground)
+                        .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                    if let icon = model.pageIcon {
+                        Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: 18, height: 18)
+                    } else {
+                        Text(initials).font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.accent)
+                    }
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.pageHost.isEmpty ? "No page" : model.pageHost)
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    if !model.pageTitle.isEmpty {
+                        Text(model.pageTitle).font(.system(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                Button {
+                    model.refresh(force: true)
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Read the page in front again")
+            }
+            if rings {
+                HStack(spacing: 10) {
+                    ScoreRing(label: "SEO", score: model.seoScore, placeholder: model.pageHost.isEmpty ? "–" : "…") { model.pane = .seo }
+                    ScoreRing(label: "GEO readiness", score: model.geo?.score, placeholder: model.pageHost.isEmpty ? "–" : "…") { model.pane = .geo }
+                    ScoreRing(label: "Speed", score: nil, placeholder: "Check", dashed: true)
+                        .help("Page speed comes in a later version of Sero.")
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, rings ? 16 : 12)
+        .background(MLook.aurora)
+    }
+
+    /// Two letters of the site for a page without an icon: "SEJ" for
+    /// searchenginejournal.com would need a dictionary; "SE" will do.
+    private var initials: String {
+        var host = model.pageHost
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return String(host.prefix(2)).uppercased()
+    }
+}
+
+private struct Tabs: View {
+    @ObservedObject var model: MarketingModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(MarketingModel.Pane.allCases) { pane in
+                let on = model.pane == pane
+                Button {
+                    model.pane = pane
+                } label: {
+                    Text(pane.rawValue)
+                        .font(.system(size: 12, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? Color.white : Palette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(on ? AnyShapeStyle(Palette.accentRun) : AnyShapeStyle(Color.clear), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Palette.ground)
+        .overlay(alignment: .bottom) { Hairline() }
+        .animation(Motion.quick, value: model.pane)
+    }
+}
+
+// MARK: - SEO
 
 private struct SEOPane: View {
     @ObservedObject var model: MarketingModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(model.checks) { check in
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: icon(check.level))
-                            .foregroundStyle(colour(check.level))
-                            .frame(width: 16)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(check.title).font(.callout.weight(.semibold))
-                            Text(check.value).font(.callout).lineLimit(3).textSelection(.enabled)
-                            if !check.note.isEmpty {
-                                Text(check.note).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+        if model.checks.isEmpty {
+            if model.message == nil {
+                Text("Reading the page…").font(MLook.body).foregroundStyle(Palette.muted)
+            }
+        } else {
+            FixCard(fixes: MarketingScore.fixFirst(model.checks), copy: model.copySEOReport)
+            ForEach(model.seoGroups, id: \.name) { group in
+                MCard(title: group.name) {
+                    CheckRows(checks: group.checks, copyable: ["title", "description", "canonical"])
                 }
-                if !model.outline.isEmpty {
-                    DisclosureGroup("Headings (\(model.outline.count))") {
+            }
+            if !model.outline.isEmpty {
+                MCard {
+                    DisclosureGroup {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(model.outline.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.system(.caption, design: .monospaced)).lineLimit(1)
+                                Text(line).font(MLook.code).foregroundStyle(Palette.ink).lineLimit(1)
                             }
                         }
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                    } label: {
+                        Text("Headings (\(model.outline.count))").font(MLook.title).foregroundStyle(Palette.ink)
                     }
-                    .font(.callout.weight(.semibold))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func icon(_ level: SEOCheck.Level) -> String {
-        switch level {
-        case .good: return "checkmark.circle.fill"
-        case .info: return "info.circle.fill"
-        case .warn: return "exclamationmark.triangle.fill"
-        case .bad: return "xmark.octagon.fill"
-        }
-    }
-
-    private func colour(_ level: SEOCheck.Level) -> Color {
-        switch level {
-        case .good: return .green
-        case .info: return .blue
-        case .warn: return .orange
-        case .bad: return .red
         }
     }
 }
+
+// MARK: - GEO
+
+private struct GEOPane: View {
+    @ObservedObject var model: MarketingModel
+
+    var body: some View {
+        if let geo = model.geo {
+            FixCard(fixes: MarketingScore.fixFirst(geo.sections.flatMap(\.checks)), copy: model.copyGEOReport)
+            let allowed = geo.allowedCount
+            let total = geo.crawlers.count
+            MCard(title: "AI crawlers",
+                 accessory: AnyView(Chip("\(allowed) of \(total) allowed",
+                                         allowed == total ? .good : allowed * 2 >= total ? .warn : .bad))) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 6) {
+                    ForEach(geo.crawlers) { bot in
+                        HStack(spacing: 4) {
+                            Text(bot.crawler.name).font(MLook.body).foregroundStyle(Palette.ink)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 2)
+                            Chip(bot.access.rawValue, MLook.level(bot.access))
+                        }
+                    }
+                }
+                Text(geo.robotsNote + " Partly: allowed on this page but not on the whole site.")
+                    .font(MLook.small).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(geo.sections) { section in
+                MCard(title: section.name,
+                     accessory: MarketingScore.score(section.checks).map { score in
+                         AnyView(Text("\(score)/100 · weight \(section.weight)").font(MLook.small).foregroundStyle(Palette.muted))
+                     }) {
+                    CheckRows(checks: section.checks)
+                }
+            }
+            Text("GEO readiness \(geo.score)/100: how well AI search tools can reach, understand, quote and trust this page. robots.txt, llms.txt and the page's HTML are fetched from the site itself.")
+                .font(MLook.small).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
+        } else if model.message == nil {
+            Text(model.geoReading ? "Reading robots.txt, llms.txt and the page…" : "Reading the page…")
+                .font(MLook.body).foregroundStyle(Palette.muted)
+        }
+    }
+}
+
+// MARK: - Tags
 
 private struct TagsPane: View {
     @ObservedObject var model: MarketingModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if !model.pageHost.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: model.blockerOn ? "shield.lefthalf.filled" : "shield.slash")
-                            .foregroundStyle(model.blockerOn ? .orange : .secondary)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(model.blockerOn
-                                 ? "Sero's ad blocker stops most marketing tags on \(model.pageHost). Allow them here to test this site's tags."
-                                 : "Tags are allowed on \(model.pageHost).")
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button(model.blockerOn ? "Allow Tags on This Site" : "Block Again") {
-                                model.allowTags(model.blockerOn)
-                            }
+        if !model.pageHost.isEmpty {
+            MCard {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: model.blockerOn ? "shield.lefthalf.filled" : "shield.slash")
+                        .font(.system(size: 14))
+                        .foregroundStyle(model.blockerOn ? Palette.unsafe : Palette.muted)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(model.blockerOn
+                             ? "Sero's ad blocker stops most marketing tags on \(model.pageHost). Allow them here to test this site's tags."
+                             : "Tags are allowed on \(model.pageHost).")
+                            .font(MLook.body).foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Pill(model.blockerOn ? "Allow Tags on This Site" : "Block Again", filled: model.blockerOn) {
+                            model.allowTags(model.blockerOn)
                         }
                     }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
-                }
-
-                Text("Installed").font(.callout.weight(.semibold))
-                if model.found.isEmpty {
-                    Text("No marketing tags found.").font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(model.found) { tag in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(tag.vendor).font(.callout)
-                        Spacer()
-                        Text(tag.ids.isEmpty ? "present" : tag.ids.joined(separator: ", "))
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-
-                HStack {
-                    Text("Hits (\(model.hits.count))").font(.callout.weight(.semibold))
-                    Spacer()
-                    Button("Clear") { model.clearHits() }.disabled(model.hits.isEmpty)
-                }
-                if model.hits.isEmpty {
-                    Text("Nothing sent yet. Click around the page; hits show here as they go.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(model.hits) { hit in
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(hit.event).font(.callout.weight(.medium))
-                            Spacer()
-                            Text(hit.vendor).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text([hit.account, hit.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .help(hit.url)
-                    .contextMenu {
-                        Button("Copy Request Address") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(hit.url, forType: .string)
-                        }
-                    }
-                }
-
-                if model.hasDataLayer {
-                    DisclosureGroup("dataLayer") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Button("Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(model.dataLayer, forType: .string)
-                            }
-                            Text(model.dataLayer.isEmpty ? "[]" : model.dataLayer)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .font(.callout.weight(.semibold))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        MCard(title: "Installed", accessory: AnyView(Chip("\(model.found.count) found", model.found.isEmpty ? .warn : .good))) {
+            if model.found.isEmpty {
+                Text("No marketing tags found.").font(MLook.body).foregroundStyle(Palette.muted)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(model.found.enumerated()), id: \.element.id) { index, tag in
+                    if index > 0 { Hairline() }
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(tag.vendor).font(MLook.body).foregroundStyle(Palette.ink)
+                        Spacer(minLength: 8)
+                        if tag.ids.isEmpty {
+                            Chip("Present", .good)
+                        } else {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                ForEach(tag.ids, id: \.self) { id in
+                                    HStack(spacing: 4) {
+                                        Text(id).font(MLook.code).foregroundStyle(Palette.ink).textSelection(.enabled)
+                                        CopyButton(value: id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+        }
+
+        MCard(title: "Hits (\(model.hits.count))",
+             accessory: model.hits.isEmpty ? nil : AnyView(TextAction(title: "Clear") { model.clearHits() })) {
+            if model.hits.isEmpty {
+                Text("Nothing sent yet. Click around the page; hits show here as they go.")
+                    .font(MLook.body).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(model.hits.enumerated()), id: \.element.id) { index, hit in
+                    if index > 0 { Hairline() }
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(hit.event).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.ink)
+                            Spacer()
+                            Text(hit.vendor).font(MLook.small).foregroundStyle(Palette.muted)
+                        }
+                        Text([hit.account, hit.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(MLook.code)
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
+                    .padding(.vertical, 2)
+                    .help(hit.url)
+                    .contextMenu {
+                        Button("Copy Request Address") { model.copy(hit.url) }
+                    }
+                }
+            }
+        }
+
+        if model.hasDataLayer {
+            MCard(accessory: AnyView(TextAction(title: "Copy", done: "Copied") { model.copy(model.dataLayer) })) {
+                DisclosureGroup {
+                    Text(model.dataLayer.isEmpty ? "[]" : model.dataLayer)
+                        .font(MLook.code)
+                        .foregroundStyle(Palette.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                } label: {
+                    Text("dataLayer").font(MLook.title).foregroundStyle(Palette.ink)
+                }
+            }
         }
     }
 }
+
+// MARK: - SERP
 
 private struct SERPPane: View {
     @ObservedObject var model: MarketingModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextField("Search words", text: $model.query)
-                .textFieldStyle(.roundedBorder)
+        MCard(title: "Google results from a place") {
+            MField(label: "Search words", text: $model.query, placeholder: "homeopathy doctor near me")
                 .onSubmit { model.searchGoogle() }
-            Picker("Searching from", selection: $model.placeID) {
-                ForEach(SERP.places) { place in
-                    Text(place.canonical == nil ? place.name : "    " + place.name).tag(place.id)
-                }
-            }
-            TextField("Or a place as Google names it, e.g. Lohegaon,Maharashtra,India", text: $model.customPlace)
-                .textFieldStyle(.roundedBorder)
-            TextField("Your domain, to outline (optional)", text: $model.domain)
-                .textFieldStyle(.roundedBorder)
-            Toggle("Search in a private tab (no location saved in your Google cookies)", isOn: $model.searchesPrivately)
-                .font(.callout)
-            HStack {
-                Button("Search Google") { model.searchGoogle() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.query.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Number This Page") { model.markResults() }
-                Spacer()
-                Button("Export CSV…") { model.exportCSV() }.disabled(model.results.isEmpty)
-            }
-            if !model.results.isEmpty {
-                Text(summary).font(.callout).foregroundStyle(.secondary)
-            }
-            List(model.results) { result in
-                HStack(alignment: .top, spacing: 8) {
-                    Text("\(result.position)")
-                        .font(.callout.monospacedDigit().weight(.semibold))
-                        .frame(width: 24, alignment: .trailing)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(result.title).font(.callout).lineLimit(2)
-                        Text(result.domain).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Searching from").font(MLook.small).foregroundStyle(Palette.muted)
+                Picker("", selection: $model.placeID) {
+                    ForEach(SERP.places) { place in
+                        Text(place.canonical == nil ? place.name : "    " + place.name).tag(place.id)
                     }
                 }
-                .listRowBackground(SERP.matches(result.url, model.domain) ? Palette.accent.opacity(0.15) : Color.clear)
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
-            .listStyle(.plain)
-            Text("Keep the place out of the search words: Google uses a place you type (\"…in Lohegaon\") over the one picked here. It may still use your network's location.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            MField(label: "Or a place as Google names it", text: $model.customPlace, placeholder: "Lohegaon,Maharashtra,India")
+            MField(label: "Your domain, to outline (optional)", text: $model.domain, placeholder: "example.com")
+            SwitchRow(label: "Search in a private tab (no location saved in your Google cookies)", on: $model.searchesPrivately)
+            HStack(spacing: 8) {
+                Pill("Search Google", filled: true) { model.searchGoogle() }
+                    .fixedSize()
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.query.trimmingCharacters(in: .whitespaces).isEmpty)
+                Pill("Number This Page") { model.markResults() }
+                    .fixedSize()
+                Spacer()
+                Pill("Export CSV…") { model.exportCSV() }
+                    .fixedSize()
+                    .disabled(model.results.isEmpty)
+            }
         }
+
+        if !model.results.isEmpty {
+            MCard(title: "Results", accessory: AnyView(Text(summary).font(MLook.small).foregroundStyle(Palette.muted).lineLimit(2)
+                .multilineTextAlignment(.trailing))) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(model.results.enumerated()), id: \.element.id) { index, result in
+                        if index > 0 { Hairline() }
+                        let yours = SERP.matches(result.url, model.domain)
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("\(result.position)")
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(yours ? Color.white : Palette.ink)
+                                .frame(minWidth: 22)
+                                .padding(.vertical, 1)
+                                .background(yours ? AnyShapeStyle(Palette.accentRun) : AnyShapeStyle(Palette.wash), in: Capsule())
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(result.title).font(MLook.body).foregroundStyle(Palette.ink).lineLimit(2)
+                                Text(result.domain).font(MLook.small).foregroundStyle(yours ? Palette.accent : Palette.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 3)
+                        .contextMenu {
+                            Button("Copy Address") { model.copy(result.url) }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text("Keep the place out of the search words: Google uses a place you type (\"…in Lohegaon\") over the one picked here. It may still use your network's location.")
+            .font(MLook.small).foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2)
     }
 
     private var summary: String {
         let mine = model.yourPositions
-        let count = "\(model.results.count) results from \(model.place.name)"
+        let count = "\(model.results.count) from \(model.place.name)"
         guard !model.domain.trimmingCharacters(in: .whitespaces).isEmpty else { return count }
         return mine.isEmpty ? count + " · \(model.domain) not on this page"
             : count + " · \(model.domain) at " + mine.map { "#\($0)" }.joined(separator: ", ")
+    }
+}
+
+// MARK: - UTM
+
+private struct UTMPane: View {
+    @ObservedObject var model: MarketingModel
+    @State private var naming = false
+    @State private var name = ""
+
+    private var base: Binding<String> {
+        Binding(get: { model.utmBase }, set: { model.utmBase = $0; model.utmFollows = false })
+    }
+
+    var body: some View {
+        MCard(title: "Build a link") {
+            if !model.templates.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Template").font(MLook.small).foregroundStyle(Palette.muted)
+                    HStack(spacing: 6) {
+                        Picker("", selection: Binding(get: { model.templateName }, set: { model.pick(template: $0) })) {
+                            Text("None").tag("")
+                            ForEach(model.templates) { template in Text(template.name).tag(template.name) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        if !model.templateName.isEmpty {
+                            Button { model.deleteTemplate() } label: {
+                                Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(Palette.muted)
+                                    .frame(width: 22, height: 22).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Delete this template")
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                MField(label: "Page", text: base, placeholder: "https://example.com/offer", mono: true)
+                if !model.utmFollows, !model.pageAddress.isEmpty, model.utmBase != model.pageAddress {
+                    TextAction(title: "Use the page in front") { model.followPage() }
+                }
+            }
+            HStack(spacing: 8) {
+                MField(label: "Source", text: $model.utm.source, placeholder: "instagram")
+                MField(label: "Medium", text: $model.utm.medium, placeholder: "social")
+            }
+            MField(label: "Campaign", text: $model.utm.campaign, placeholder: "diwali-offer-2026")
+            HStack(spacing: 8) {
+                MField(label: "Content (optional)", text: $model.utm.content, placeholder: "story-1")
+                MField(label: "Term (optional)", text: $model.utm.term, placeholder: "—")
+            }
+            SwitchRow(label: "Tidy: lowercase, spaces to dashes", on: $model.utmTidy)
+            if let link = model.utmLink {
+                Text(link)
+                    .font(MLook.code)
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Palette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                Text(model.utmBase.trimmingCharacters(in: .whitespaces).isEmpty
+                     ? "Give the page the link goes to."
+                     : "Fill in source, medium and campaign to make the link.")
+                    .font(MLook.body).foregroundStyle(Palette.muted)
+            }
+            if naming {
+                HStack(spacing: 8) {
+                    MField(text: $name, placeholder: "Template name")
+                        .onSubmit { save() }
+                    Pill("Save", filled: true) { save() }
+                        .fixedSize()
+                    Pill("Cancel") { naming = false }
+                        .fixedSize()
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Pill("Copy link", filled: true) { if let link = model.utmLink { model.copy(link) } }
+                        .fixedSize()
+                        .disabled(model.utmLink == nil)
+                    Pill("Save template") {
+                        name = model.templateName.isEmpty ? model.suggestedTemplateName : model.templateName
+                        naming = true
+                    }
+                    .fixedSize()
+                    .disabled(model.suggestedTemplateName.isEmpty)
+                    Spacer()
+                }
+            }
+        }
+
+        if let link = model.utmLink, let qr = QR.cgImage(for: link, scale: 4) {
+            MCard {
+                HStack(spacing: 12) {
+                    Image(decorative: qr, scale: 1)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 84, height: 84)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("QR code").font(MLook.title).foregroundStyle(Palette.ink)
+                        Text("For posters, flyers and visiting cards").font(MLook.body).foregroundStyle(Palette.muted)
+                        TextAction(title: "Save as PNG…") { model.saveQR() }
+                    }
+                }
+            }
+        }
+
+        let checked = UTM.inspect(model.checkLink)
+        let warnings = checked.params.reduce(0) { $0 + $1.warnings.count } + checked.missing.count
+        MCard(title: "Check a link",
+             accessory: model.checkLink.trimmingCharacters(in: .whitespaces).isEmpty ? nil
+                : AnyView(Chip(warnings == 0 ? "Good" : "\(warnings) warning\(warnings == 1 ? "" : "s")", warnings == 0 ? .good : .warn))) {
+            MField(text: $model.checkLink, placeholder: "Paste any link with utm_ parameters", mono: true)
+            if let link = model.utmLink, model.checkLink != link {
+                TextAction(title: "Check the link above") { model.checkLink = link }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(checked.params) { param in
+                    if param.index > 0 { Hairline() }
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(param.key) = \(param.value.isEmpty ? "(empty)" : param.value)")
+                            .font(MLook.code).foregroundStyle(Palette.ink)
+                            .lineLimit(2).textSelection(.enabled)
+                        Spacer(minLength: 4)
+                        if param.warnings.isEmpty {
+                            Chip("Good", .good)
+                        } else {
+                            HStack(spacing: 3) { ForEach(param.warnings, id: \.self) { Chip($0, .warn) } }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                ForEach(checked.missing, id: \.self) { key in
+                    Hairline()
+                    HStack {
+                        Text(key).font(MLook.code).foregroundStyle(Palette.ink)
+                        Spacer()
+                        Chip("Missing", .bad)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        model.saveTemplate(named: name)
+        naming = false
     }
 }
