@@ -1,0 +1,389 @@
+import AppKit
+import Foundation
+import WebKit
+
+// A sign-in kept as a session cookie (no expiry) lasts until the browser
+// quits — in WebKit's network process, in memory only: nothing of it reaches
+// the disk, so every relaunch signed you out of every site that keeps its
+// sign-in that way, with the tabs coming back on their pages. Chrome and
+// Safari bring session cookies back with the tabs they restore; so does
+// Sero now.
+//
+// What is kept: each store's session cookies, as they stand a moment after
+// the last change, in a file of their own in Sero's folder (readable by
+// this user alone, left out of backups, never synced). What is brought back:
+// the same cookies, as session cookies still, before the first page is
+// loaded into the store (Store.network). Private tabs have no store on disk
+// and keep nothing; "Sign out of everything" and a deleted space or profile
+// take the file with the cookies.
+//
+// Not kept: partitioned cookies (a site framed in another: HTTPCookie lists
+// them with a "StoragePartition" property), cookies the store would refuse
+// (a Secure cookie for a plain http page), anything saved more than two
+// weeks ago, and nothing at all while Sero starts with a fresh window.
+
+struct SavedCookie: Codable, Equatable {
+    var name: String
+    var value: String
+    var domain: String
+    var path: String
+    var secure: Bool
+    var httpOnly: Bool
+    var sameSite: String?
+
+    /// A session cookie worth keeping, or nil: one with an expiry is the
+    /// store's own to keep, a partitioned one can't be set back as it was.
+    init?(_ cookie: HTTPCookie) {
+        guard cookie.isSessionOnly, cookie.expiresDate == nil,
+              cookie.properties?[HTTPCookiePropertyKey("StoragePartition")] == nil,
+              cookie.properties?[HTTPCookiePropertyKey("Partitioned")] == nil,
+              !cookie.name.isEmpty else { return nil }
+        name = cookie.name
+        value = cookie.value
+        domain = cookie.domain
+        path = cookie.path
+        secure = cookie.isSecure
+        httpOnly = cookie.isHTTPOnly
+        sameSite = cookie.sameSitePolicy?.rawValue
+    }
+
+    /// The cookie again, a session cookie as it was.
+    var cookie: HTTPCookie? {
+        var properties: [HTTPCookiePropertyKey: Any] = [
+            .name: name, .value: value, .domain: domain, .path: path.isEmpty ? "/" : path,
+        ]
+        if secure { properties[.secure] = "TRUE" }
+        if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+        if let sameSite { properties[.sameSitePolicy] = sameSite }
+        return HTTPCookie(properties: properties)
+    }
+}
+
+struct SavedCookies: Codable, Equatable {
+    var saved: Date
+    var cookies: [SavedCookie]
+
+    /// Two weeks: a file nothing has changed for longer than that is from a
+    /// browser nobody has used, and what it holds is for the next sign-in.
+    static let keepFor: TimeInterval = 14 * 24 * 3600
+
+    /// What to keep of a store's cookies now: the session ones, in a stable
+    /// order, so an unchanged jar is an unchanged file.
+    static func keeping(_ all: [HTTPCookie], at date: Date = Date()) -> SavedCookies {
+        let mine = all.compactMap(SavedCookie.init)
+            .sorted { ($0.domain, $0.path, $0.name) < ($1.domain, $1.path, $1.name) }
+        return SavedCookies(saved: date, cookies: mine)
+    }
+
+    /// What to bring back: nothing from a file older than two weeks or dated
+    /// ahead of now.
+    func fresh(at date: Date = Date()) -> [HTTPCookie] {
+        let age = date.timeIntervalSince(saved)
+        guard age >= -60, age <= SavedCookies.keepFor else { return [] }
+        return cookies.compactMap(\.cookie)
+    }
+
+    func same(as other: SavedCookies) -> Bool { cookies == other.cookies }
+
+    /// What to set back of `back` in a jar that already holds `present`:
+    /// only the cookies it has none of by name, domain and path. One already
+    /// there was set this run, or kept with an expiry, and is newer than
+    /// the file.
+    static func missing(_ back: [HTTPCookie], from present: [HTTPCookie]) -> [HTTPCookie] {
+        func id(_ c: HTTPCookie) -> String { "\(c.name)\u{0}\(c.domain.lowercased())\u{0}\(c.path.isEmpty ? "/" : c.path)" }
+        let there = Set(present.map(id))
+        return back.filter { !there.contains(id($0)) }
+    }
+}
+
+/// When a store's cookies are looked at again without being told: WebKit
+/// announces no change in a store made by identifier (a space's or a
+/// profile's own), and none at all for a cookie a page's fetch or XHR set,
+/// which a single-page app's sign-in is. So after anything that can set one
+/// — a page committed or finished, a redirect, a click or a key in Sero —
+/// the store is read every few seconds for a minute, and written only if
+/// its session cookies changed. Left alone, nothing is read: a browser at
+/// rest wakes no process for this. Quitting reads every store once more.
+struct CookiePolls: Equatable {
+    /// How long after the last sign of activity a store is still read.
+    static let window: TimeInterval = 60
+    /// How often, meanwhile.
+    static let every: TimeInterval = 5
+
+    private(set) var until: [String: Date] = [:]
+
+    /// Something happened in this store: read it for a minute from now.
+    mutating func arm(_ key: String, at now: Date = Date()) {
+        until[key] = max(until[key] ?? .distantPast, now.addingTimeInterval(Self.window))
+    }
+
+    mutating func disarm(_ key: String) { until[key] = nil }
+
+    /// The stores to read now, the ones whose minute is up dropped.
+    mutating func due(at now: Date = Date()) -> [String] {
+        until = until.filter { $0.value > now }
+        return until.keys.sorted()
+    }
+
+    var idle: Bool { until.isEmpty }
+}
+
+@MainActor
+final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
+    private static let shared = SessionCookies()
+
+    /// The stores watched, by the file they are kept in.
+    private var watched: [String: WKWebsiteDataStore] = [:]
+    private var waiting: [String: Task<Void, Never>] = [:]
+    /// What each file holds, so a jar that changed only in its other cookies
+    /// writes nothing.
+    private var written: [String: SavedCookies] = [:]
+
+    /// A moment after the last change: sites set cookies in bursts.
+    private static let quiet: Duration = .milliseconds(400)
+
+    /// Stores read again every few seconds after activity (CookiePolls).
+    private var polls = CookiePolls()
+    private var polling: Task<Void, Never>?
+    /// A click or a key anywhere in Sero: a single-page app signs in on
+    /// one with no page load after it.
+    private var input: Any?
+    /// Raised by forget: a read begun before it writes nothing after it.
+    private var generation: [String: Int] = [:]
+    /// The last save at quit, begun or done.
+    private var quitSave = false
+
+    private static func key(_ store: WKWebsiteDataStore) -> String {
+        store.identifier?.uuidString.lowercased() ?? "default"
+    }
+
+    nonisolated private static func file(_ key: String) -> URL { Store.file("session-cookies-\(key).json") }
+
+    /// A store of tabs that stay: its session cookies come back now, and are
+    /// kept from here on. Called when the store is first told something
+    /// (Store.followCookies), which is before anything is loaded into it.
+    static func keep(_ store: WKWebsiteDataStore) {
+        guard store.isPersistent else { return }
+        shared.watch(store)
+    }
+
+    /// A page has come in: what it set may not have been announced (WebKit
+    /// tells a store made by identifier nothing of the changes in its
+    /// cookies), so the store's session cookies are looked at again.
+    static func pageFinished(in store: WKWebsiteDataStore) {
+        guard store.isPersistent else { return }
+        shared.changed(Self.key(store))
+        shared.arm(Self.key(store))
+    }
+
+    /// A response has come in (a page committed, a redirect followed): it
+    /// may have set cookies, and the page's own scripts may be about to.
+    static func activity(in store: WKWebsiteDataStore) {
+        guard store.isPersistent else { return }
+        shared.arm(Self.key(store))
+    }
+
+    /// Sero is quitting: every store watched is read once more and what
+    /// changed written, `done` called once that is over or after a second
+    /// at most. False, and `done` never called, if there is nothing to read.
+    static func saveBeforeQuit(within limit: TimeInterval = 1, then done: @escaping @MainActor () -> Void) -> Bool {
+        shared.saveAll(within: limit, then: done)
+    }
+
+    /// A store's cookies gone, in Settings or with its space or profile: the
+    /// file goes too, and nothing is brought back at the next launch.
+    static func forget(_ store: WKWebsiteDataStore) {
+        shared.drop(Self.key(store))
+    }
+
+    /// The same, once the store has been emptied: a read that was on its way
+    /// when it was asked to forget can't put the file back.
+    static func forgotten(_ store: WKWebsiteDataStore) {
+        shared.drop(Self.key(store))
+    }
+
+    /// A deleted space's or profile's store, by its id, opened this run or not.
+    static func forget(identifier: UUID) {
+        shared.drop(identifier.uuidString.lowercased(), erased: true)
+    }
+
+    /// "Start with a fresh window": the tabs don't come back, nor do the
+    /// sign-ins they held. Nothing is kept while it is on.
+    private static var startsFresh: Bool { Store.settings.bool(forKey: Preferences.freshKey) }
+
+    private func watch(_ store: WKWebsiteDataStore) {
+        let key = Self.key(store)
+        guard watched[key] == nil else { return }
+        watched[key] = store
+        Self.clearLeftovers(key)
+        if Self.startsFresh { Self.remove(key) }
+        let saved = Self.startsFresh ? nil : Self.read(key)
+        if let saved { written[key] = saved }
+        let back = saved?.fresh() ?? []
+        if !back.isEmpty {
+            // Asked of the store before the page that wants them is made: the
+            // network process hears this first. Only those it has none of:
+            // a cookie of the same name already there (one with an expiry,
+            // kept by WebKit itself) is newer than the file.
+            let jar = store.httpCookieStore
+            jar.getAllCookies { present in
+                for cookie in SavedCookies.missing(back, from: present) { jar.setCookie(cookie) {} }
+            }
+        } else if saved != nil {
+            // Too old to bring back: not kept either.
+            Self.remove(key)
+            written[key] = nil
+        }
+        store.httpCookieStore.add(self)
+        watchInput()
+    }
+
+    private func watchInput() {
+        guard input == nil, NSApp != nil else { return }
+        input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .keyUp]) { event in
+            MainActor.assumeIsolated { SessionCookies.shared.acted() }
+            return event
+        }
+    }
+
+    /// A click or a key: every store watched is read for a minute. Only a
+    /// date is changed here, on every key; the reading is the timer's.
+    private func acted() {
+        let now = Date()
+        for key in watched.keys { polls.arm(key, at: now) }
+        poll()
+    }
+
+    private func arm(_ key: String) {
+        guard watched[key] != nil else { return }
+        polls.arm(key)
+        poll()
+    }
+
+    /// One loop for every store, while any is armed; gone when none is.
+    private func poll() {
+        guard polling == nil, !polls.idle else { return }
+        polling = Task { @MainActor [weak self] in
+            while let self {
+                try? await Task.sleep(for: .seconds(CookiePolls.every))
+                if Task.isCancelled { return }
+                let due = self.polls.due()
+                if due.isEmpty { self.polling = nil; return }
+                for key in due { await self.save(key) }
+            }
+        }
+    }
+
+    private func saveAll(within limit: TimeInterval, then done: @escaping @MainActor () -> Void) -> Bool {
+        guard !quitSave, !watched.isEmpty else { return false }
+        quitSave = true
+        polling?.cancel(); polling = nil
+        for task in waiting.values { task.cancel() }
+        waiting.removeAll()
+        var answered = false
+        let answer: @MainActor () -> Void = {
+            guard !answered else { return }
+            answered = true
+            done()
+        }
+        // A network process that doesn't answer doesn't keep Sero open.
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { MainActor.assumeIsolated { answer() } }
+        let keys = watched.keys.sorted()
+        Task { @MainActor [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                for key in keys { group.addTask { @MainActor in await self?.save(key) } }
+            }
+            answer()
+        }
+        return true
+    }
+
+    /// `erased`: the store is gone for good (a deleted space or profile), so
+    /// it isn't held or read again; otherwise it lives on, emptied.
+    private func drop(_ key: String, erased: Bool = false) {
+        if erased, let store = watched.removeValue(forKey: key) {
+            store.httpCookieStore.remove(self)
+        }
+        waiting[key]?.cancel()
+        waiting[key] = nil
+        written[key] = nil
+        polls.disarm(key)
+        generation[key, default: 0] += 1
+        Self.remove(key)
+    }
+
+    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        MainActor.assumeIsolated {
+            guard let key = watched.first(where: { $0.value.httpCookieStore === cookieStore })?.key else { return }
+            changed(key)
+        }
+    }
+
+    private func changed(_ key: String) {
+        guard watched[key] != nil else { return }
+        waiting[key]?.cancel()
+        waiting[key] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.quiet)
+            guard !Task.isCancelled else { return }
+            await self?.save(key)
+        }
+    }
+
+    private func save(_ key: String) async {
+        guard let store = watched[key] else { return }
+        let asked = generation[key, default: 0]
+        let all = await store.httpCookieStore.allCookies()
+        // Forgotten meanwhile: what was read is what was being cleared.
+        guard !Task.isCancelled, generation[key, default: 0] == asked else { return }
+        if Self.startsFresh {
+            written[key] = nil
+            Self.remove(key)
+            return
+        }
+        let now = SavedCookies.keeping(all)
+        if let before = written[key], before.same(as: now) { return }
+        written[key] = now
+        if now.cookies.isEmpty { Self.remove(key); return }
+        Self.write(now, key)
+    }
+
+    // MARK: - the file
+
+    nonisolated private static func read(_ key: String) -> SavedCookies? {
+        guard let data = try? Data(contentsOf: file(key)) else { return nil }
+        return try? JSONDecoder().decode(SavedCookies.self, from: data)
+    }
+
+    nonisolated private static func remove(_ key: String) {
+        try? FileManager.default.removeItem(at: file(key))
+        clearLeftovers(key)
+    }
+
+    /// A half-written copy a crash left beside the file holds the cookies
+    /// too: it goes with the file, and at the next launch.
+    nonisolated private static func clearLeftovers(_ key: String) {
+        let target = file(key)
+        let folder = target.deletingLastPathComponent()
+        let prefix = ".\(target.lastPathComponent)."
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".writing") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// Written beside it, for this user alone from the first byte, and put in
+    /// its place; never in a backup.
+    nonisolated private static func write(_ saved: SavedCookies, _ key: String) {
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        let target = file(key)
+        let folder = target.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let aside = folder.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).writing")
+        guard FileManager.default.createFile(atPath: aside.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
+        var url = aside
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        if rename(aside.path, target.path) != 0 { try? FileManager.default.removeItem(at: aside) }
+    }
+}

@@ -455,6 +455,20 @@ final class Bench {
             house(tab)
             answer(describe(tab))
 
+        case "cookies":
+            // A test run's own store: each cookie's name, where it goes and
+            // how it was set — never its value, only how long it is.
+            guard Store.testing else { answer(["error": "cookies is for test runs"]); return }
+            let store = browser.tabs.first?.web.configuration.websiteDataStore ?? Store.websites
+            Task { @MainActor in
+                let all = await store.httpCookieStore.allCookies()
+                answer(["cookies": all.map { c -> [String: Any] in
+                    ["name": c.name, "domain": c.domain, "path": c.path, "secure": c.isSecure,
+                     "httpOnly": c.isHTTPOnly, "session": c.isSessionOnly, "sameSite": c.sameSitePolicy?.rawValue ?? "",
+                     "expires": c.expiresDate?.timeIntervalSince1970 ?? 0, "length": c.value.count]
+                }])
+            }
+
         case "go":
             guard let tab = find(request, in: browser) else { answer(missing(request)); return }
             guard let url = (request["url"] as? String).flatMap(Address.url(from:)) else {

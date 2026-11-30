@@ -8,6 +8,19 @@ write themselves.
 
 ## 1.2.1 — 30 November 2026
 
+New:
+
+- Session cookies come back after a relaunch: a sign-in a site keeps only
+  until the browser closes is saved privately on this Mac (never backed up or
+  synced) and set back before the first page loads. Sign out of everything
+  and deleting a space or profile erase it.
+
+Fixed:
+
+- With the address bar across the top, the extensions' puzzle and the pinned
+  extensions' buttons sit at its end. In the sidebar's foot a narrow column
+  left pinned extensions no room, so Pin to Toolbar seemed to do nothing.
+
 Security and crash fixes:
 
 - Scripts driving Sero through `./bench` need a session token: copy it in

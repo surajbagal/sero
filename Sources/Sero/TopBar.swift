@@ -35,6 +35,10 @@ struct TopBar: View {
                 .frame(maxWidth: .infinity)
                 // Its suggestions hang over the page below.
                 .zIndex(1)
+            // The extensions, as Chrome has them: the pinned ones' buttons
+            // and the puzzle at the bar's end. The column's foot then draws
+            // none (SideFoot), where a narrow column left pinned ones no room.
+            ExtensionSlot(browser: browser, edge: .bottom, puzzle: !prefs.hidesExtensionsDoor)
         }
         .padding(.leading, 12)
         .padding(.trailing, 14)

@@ -288,8 +288,10 @@ enum WhatsNew {
     static let notes: [Notes] = [
         Notes(
             version: "1.2.1", date: "30 November 2026",
-            headline: "Security and crash fixes.",
-            new: [],
+            headline: "Stay signed in after a restart, pinned extensions in the top bar, and security fixes.",
+            new: [
+                "Sign-ins a site keeps only until the browser closes now come back after a restart. They're kept in a private file on this Mac, never backed up or synced, and Sign out of everything erases it.",
+            ],
             better: [],
             fixed: [
                 "Scripts driving Sero through ./bench need a session token, copied from Settings › About › Developer.",
@@ -299,6 +301,7 @@ enum WhatsNew {
                 "A tab closed or put to sleep frees its page's memory even while something still holds on to it.",
                 "Closing the last window stops the sound its tabs were playing.",
                 "A site's sign-in prompt has single-line name and password boxes.",
+                "With the address bar across the top, the extensions' puzzle and pinned extensions sit at its end, as in Chrome. Before, a narrow sidebar left pinned extensions no room and they didn't show.",
             ]
         ),
         Notes(

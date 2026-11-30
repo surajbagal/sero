@@ -1,0 +1,106 @@
+import Foundation
+import XCTest
+@testable import Sero
+
+/// A sign-in kept as a session cookie comes back with the tabs after a
+/// relaunch (SessionCookies.swift): which cookies are kept, what the file
+/// holds, what is brought back and when it is too old.
+final class SessionCookiesTests: XCTestCase {
+    private func cookie(_ name: String, expires: Date? = nil, secure: Bool = false, httpOnly: Bool = false,
+                        domain: String = "example.com", path: String = "/", sameSite: String? = nil) -> HTTPCookie {
+        var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "v-\(name)", .domain: domain, .path: path]
+        if let expires { properties[.expires] = expires }
+        if secure { properties[.secure] = "TRUE" }
+        if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+        if let sameSite { properties[.sameSitePolicy] = sameSite }
+        return HTTPCookie(properties: properties)!
+    }
+
+    func testOnlySessionCookiesAreKept() {
+        let all = [cookie("session"), cookie("week", expires: Date().addingTimeInterval(7 * 86400))]
+        let kept = SavedCookies.keeping(all)
+        XCTAssertEqual(kept.cookies.map(\.name), ["session"], "a cookie with an expiry is the store's own to keep")
+    }
+
+    /// A partitioned cookie (a site framed in another) can't be set back
+    /// with its partition: it isn't kept, or it would follow the frame to
+    /// every site after a relaunch.
+    func testAPartitionedCookieIsNotKept() {
+        var properties: [HTTPCookiePropertyKey: Any] = [.name: "p", .value: "v", .domain: "tracker.example", .path: "/"]
+        properties[HTTPCookiePropertyKey("StoragePartition")] = "site.example"
+        let partitioned = HTTPCookie(properties: properties)!
+        XCTAssertNotNil(partitioned.properties?[HTTPCookiePropertyKey("StoragePartition")], "HTTPCookie keeps the partition")
+        XCTAssertNil(SavedCookie(partitioned))
+        XCTAssertNotNil(SavedCookie(cookie("first")))
+    }
+
+    func testACookieComesBackAsItWas() throws {
+        let original = cookie("sid", secure: true, httpOnly: true, domain: ".example.com", path: "/app", sameSite: "strict")
+        let saved = try XCTUnwrap(SavedCookie(original))
+        let data = try JSONEncoder().encode(SavedCookies(saved: Date(), cookies: [saved]))
+        let back = try XCTUnwrap(JSONDecoder().decode(SavedCookies.self, from: data).fresh().first)
+        XCTAssertEqual(back.name, "sid")
+        XCTAssertEqual(back.value, "v-sid")
+        XCTAssertEqual(back.domain, ".example.com")
+        XCTAssertEqual(back.path, "/app")
+        XCTAssertTrue(back.isSecure)
+        XCTAssertTrue(back.isHTTPOnly)
+        XCTAssertTrue(back.isSessionOnly, "brought back as a session cookie, not made to last")
+        XCTAssertNil(back.expiresDate)
+        XCTAssertEqual(back.sameSitePolicy?.rawValue.lowercased(), "strict")
+    }
+
+    func testAnUnchangedJarIsAnUnchangedFile() {
+        let one = SavedCookies.keeping([cookie("b"), cookie("a")], at: Date(timeIntervalSince1970: 100))
+        let two = SavedCookies.keeping([cookie("a"), cookie("b")], at: Date(timeIntervalSince1970: 900))
+        XCTAssertTrue(one.same(as: two), "the order the store lists them in is not a change")
+        XCTAssertEqual(one.cookies.map(\.name), ["a", "b"])
+    }
+
+    func testNothingOlderThanTwoWeeksComesBack() {
+        let now = Date()
+        let saved = SavedCookie(cookie("sid"))!
+        XCTAssertEqual(SavedCookies(saved: now.addingTimeInterval(-13 * 86400), cookies: [saved]).fresh(at: now).count, 1)
+        XCTAssertTrue(SavedCookies(saved: now.addingTimeInterval(-15 * 86400), cookies: [saved]).fresh(at: now).isEmpty)
+        XCTAssertTrue(SavedCookies(saved: now.addingTimeInterval(3600), cookies: [saved]).fresh(at: now).isEmpty,
+                      "a file dated ahead of now is not trusted")
+    }
+
+    func testOnlyCookiesTheStoreLacksAreSetBack() {
+        let back = [cookie("sid"), cookie("theme"), cookie("sid", path: "/app"), cookie("sid", domain: "other.com")]
+        // Set this run already, or kept by WebKit with an expiry: newer than the file.
+        let present = [cookie("sid", expires: Date().addingTimeInterval(86400)), cookie("theme", domain: "EXAMPLE.com")]
+        let restored = SavedCookies.missing(back, from: present)
+        XCTAssertEqual(restored.map { "\($0.name)@\($0.domain)\($0.path)" }, ["sid@example.com/app", "sid@other.com/"])
+        XCTAssertEqual(SavedCookies.missing(back, from: []).count, back.count, "an empty jar takes everything back")
+    }
+
+    func testAStoreIsReadForAMinuteAfterActivity() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var polls = CookiePolls()
+        XCTAssertTrue(polls.idle, "nothing read until something happens")
+        polls.arm("a", at: start)
+        XCTAssertEqual(polls.due(at: start.addingTimeInterval(CookiePolls.every)), ["a"])
+        XCTAssertEqual(polls.due(at: start.addingTimeInterval(59)), ["a"])
+        XCTAssertEqual(polls.due(at: start.addingTimeInterval(61)), [], "a minute after the last activity, it stops")
+        XCTAssertTrue(polls.idle, "and the loop with it")
+    }
+
+    func testActivityKeepsAStoreArmed() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var polls = CookiePolls()
+        polls.arm("a", at: start)
+        polls.arm("b", at: start)
+        polls.arm("a", at: start.addingTimeInterval(50))
+        // An earlier date never shortens what a later one asked for.
+        polls.arm("a", at: start.addingTimeInterval(10))
+        XCTAssertEqual(polls.due(at: start.addingTimeInterval(70)), ["a"])
+        polls.disarm("a")
+        XCTAssertEqual(polls.due(at: start.addingTimeInterval(70)), [], "a forgotten store isn't read again")
+    }
+
+    func testPollingIsLowFrequency() {
+        XCTAssertGreaterThanOrEqual(CookiePolls.every, 5, "a store is read no more than every five seconds")
+        XCTAssertLessThanOrEqual(CookiePolls.window, 60)
+    }
+}
