@@ -515,4 +515,28 @@ final class AgentControlTests: XCTestCase {
         XCTAssertNil(AgentRules.key("ctrl+y"))
     }
 
+    /// Finding words on a page never answers on a link's query or fragment
+    /// (a token there could be guessed a letter at a time), and a closed
+    /// <details> counts only the words it would show, never a script's JSON.
+    func testFindingWordsSaysNothingOfTokensOrHiddenScripts() async throws {
+        let web = try await page("""
+            <!doctype html><title>tokens</title>
+            <a href="/go?token=zq7x9#frag">Continue</a>
+            <a href="/zq7x9path">Elsewhere</a>
+            <details><summary>More</summary><p>two words</p>
+            <script type="application/json">{"one": "a b c d e f g h i j"}</script>
+            <span hidden>k l m n o p</span></details>
+            """)
+        defer { web.removeFromSuperview() }
+        func text(_ options: [String: Any]) async throws -> String {
+            try await run(web, PageScripts.outline(key: "__outline", snap: 1, options: options))["text"] as? String ?? ""
+        }
+        let token = try await text(["mode": "seek", "want": "zq7x9"])
+        XCTAssertFalse(token.contains("Continue"), token)
+        XCTAssertTrue(token.contains("Elsewhere"), "a link's path is still found: \(token)")
+        let fragment = try await text(["mode": "seek", "want": "frag"])
+        XCTAssertFalse(fragment.contains("Continue"), fragment)
+        let seen = try await text(["mode": "see"])
+        XCTAssertTrue(seen.contains("2 hidden"), seen)
+    }
 }

@@ -287,6 +287,21 @@ enum WhatsNew {
     /// Newest first.
     static let notes: [Notes] = [
         Notes(
+            version: "1.2.1", date: "30 November 2026",
+            headline: "Security and crash fixes.",
+            new: [],
+            better: [],
+            fixed: [
+                "Scripts driving Sero through ./bench need a session token, copied from Settings › About › Developer.",
+                "An agent finding words on a page can no longer guess a token in a link's address, nor read scripts or hidden text in a closed section.",
+                "A script defining a property on localStorage no longer crashes the page and reloads it in a loop.",
+                "Deleting a profile no longer crashes Sero when no page has opened yet.",
+                "A tab closed or put to sleep frees its page's memory even while something still holds on to it.",
+                "Closing the last window stops the sound its tabs were playing.",
+                "A site's sign-in prompt has single-line name and password boxes.",
+            ]
+        ),
+        Notes(
             version: "1.2.0", date: "29 November 2026",
             headline: "Google's real page speed score in the Marketing panel, and word of new versions.",
             new: [

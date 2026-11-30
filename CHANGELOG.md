@@ -6,6 +6,26 @@ write themselves.
 
 ## Unreleased
 
+## 1.2.1 — 30 November 2026
+
+Security and crash fixes:
+
+- Scripts driving Sero through `./bench` need a session token: copy it in
+  Settings › About › Developer (Copy Token) and set `SERO_BENCH_TOKEN`. A new
+  token is made each time the bench opens or Sero restarts. Test runs need
+  none.
+- An agent finding words on a page no longer matches what follows `?` or `#`
+  in a link's address, so a token there can't be guessed a letter at a time;
+  a closed section's hidden-word count no longer reads scripts or hidden text
+  inside it.
+- A script defining a property on localStorage (as some web clippers do) no
+  longer crashes the page and reloads it in a loop.
+- Deleting a profile no longer crashes Sero when no page has opened yet.
+- A tab closed or put to sleep frees its page's memory even while something
+  still holds on to its view.
+- Closing the last window stops the sound its tabs were playing.
+- The name and password boxes of a site's sign-in prompt are single-line.
+
 ## 1.2.0 — 29 November 2026
 
 - Speed in the Marketing panel: Google PageSpeed Insights' performance score

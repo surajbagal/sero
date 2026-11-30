@@ -1,13 +1,14 @@
 import AppKit
 import AuthenticationServices
 import LocalAuthentication
+import Security
 import SwiftUI
 import WebKit
 
 // A way for a script on this Mac to drive the browser you already have open,
 // in tabs of its own, without ever taking the window from you.
 //
-// Off unless switched on in Settings › General. On, the app listens on a Unix
+// Off unless switched on in Settings › About › Developer. On, the app listens on a Unix
 // socket in its own folder — readable by this user and nobody else, and the
 // other end is checked for the same uid before a word is read. One JSON
 // object per line in, one per line out, one request per connection. The
@@ -43,6 +44,7 @@ final class Bench {
 
     /// True while something is listening.
     private(set) var running = false
+    private(set) var token: String?
 
     /// How many times each view that counts itself was built ("hoversweep").
     /// Test runs only; anywhere else counting is one check of a constant.
@@ -94,6 +96,9 @@ final class Bench {
     /// since a row built anew can appear before the one it replaces has
     /// gone: the last to appear answers, until the last one goes.
     static var hoverRows: [Tab.ID: (Bool) -> Void] = [:]
+    /// Page views the bench keeps hold of after their tab let them go, for
+    /// "holdpage" (Tests/closed_process.py).
+    static var heldPages: [PageView] = []
     private static var hoverRowsShown: [Tab.ID: Int] = [:]
     static func rowAppeared(_ id: Tab.ID, hover: @escaping (Bool) -> Void) {
         guard counting else { return }
@@ -149,6 +154,8 @@ final class Bench {
 
     func start(for browser: Browser) {
         guard !running else { return }
+        let token = Store.testing ? nil : Bench.makeToken()
+        guard Store.testing || token != nil else { return }
         self.browser = browser
         if Store.testing { Bench.watchScreens() }
         // Nor App Nap, which a test run behind other windows falls into.
@@ -185,14 +192,16 @@ final class Bench {
 
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         source.setEventHandler { [weak self] in self?.accept() }
-        source.resume()
         accepting = source
         listener = fd
+        self.token = token
         running = true
+        source.resume()
     }
 
     func stop() {
         guard running else { return }
+        token = nil
         accepting?.cancel()
         accepting = nil
         close(listener)
@@ -308,7 +317,28 @@ final class Bench {
 
     // MARK: - the commands
 
+    /// Keep a token only while the bench is open so closing it ends access.
+    static func makeToken() -> String? {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func authorized(_ request: [String: Any], token: String?, testing: Bool) -> Bool {
+        if testing { return true }
+        guard let token, let given = request["token"] as? String else { return false }
+        // Compared in constant time: how long a wrong guess takes says
+        // nothing about how much of it was right.
+        let expected = Array(token.utf8), offered = Array(given.utf8)
+        guard expected.count == offered.count else { return false }
+        return timingsafe_bcmp(expected, offered, expected.count) == 0
+    }
+
     private func handle(_ request: [String: Any], _ given: @escaping ([String: Any]) -> Void) {
+        guard Bench.authorized(request, token: token, testing: Store.testing) else {
+            given(["error": "Bench token required or expired — copy it in Settings › About › Developer"])
+            return
+        }
         // One answer, and always one: a page that never replies to a script
         // would otherwise hold the bench — every later command waits behind it.
         var answered = false
@@ -1015,6 +1045,23 @@ final class Bench {
                     "network": pages.map { ask($0.configuration.websiteDataStore, "_networkProcessIdentifier") }.first { $0 > 0 } ?? 0,
                 ])
             }
+
+        case "holdpage":
+            // Holds a tab's page view, as a call still waiting on the page
+            // does, so a test can close or sleep the tab and see whether the
+            // page and its process go anyway (#1806). "release": true lets
+            // go of every one held. Only on a SERO_PROBE run.
+            guard Store.testing else { answer(["error": "holdpage only works on a --test run"]); return }
+            if request["release"] as? Bool == true {
+                Bench.heldPages = []
+                answer(["held": 0])
+                return
+            }
+            if request["id"] != nil {
+                guard let tab = find(request, in: browser), let web = tab.built else { answer(["error": "no page to hold"]); return }
+                Bench.heldPages.append(web)
+            }
+            answer(["held": Bench.heldPages.count, "closed": Bench.heldPages.map { Web.closed($0) }])
 
         case "windows":
             // The windows, oldest first, and what the tests do to them. Only
