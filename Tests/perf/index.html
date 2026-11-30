@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DOM insertion</title>
+<!-- PERFORMANCE.md's micro benchmark: the shape of Speedometer's TodoMVC
+     steps (add items one by one, toggle them, delete them) in a same-origin
+     frame, as Speedometer runs its apps. Each step is timed twice: "sync",
+     the step itself, and "async", until a timer after it — which takes in
+     every microtask and MutationObserver callback the step queued. -->
+<body>
+<pre id="out">running…</pre>
+<iframe id="f" src="frame.html" style="width:800px;height:500px"></iframe>
+<script>
+const ROUNDS = +(new URLSearchParams(location.search).get("rounds") || 12);
+const ITEMS = +(new URLSearchParams(location.search).get("items") || 400);
+const tick = () => new Promise(r => setTimeout(r, 0));
+async function step(fn, into) {
+  const t0 = performance.now();
+  fn();
+  const t1 = performance.now();
+  await tick();
+  const t2 = performance.now();
+  into.sync += t1 - t0; into.async += t2 - t1;
+}
+function median(a) { a = a.slice().sort((x, y) => x - y); return a[a.length >> 1]; }
+document.getElementById("f").onload = async () => {
+  const w = document.getElementById("f").contentWindow, d = w.document;
+  const list = d.getElementById("list");
+  const rounds = [];
+  for (let r = 0; r < ROUNDS + 2; r++) {
+    const t = { sync: 0, async: 0 };
+    // Speedometer's way: typed into the box, an input event, then Enter.
+    await step(() => {
+      const box = d.querySelector(".new-todo");
+      for (let i = 0; i < ITEMS; i++) {
+        box.value = "Something to do " + i;
+        box.dispatchEvent(new w.Event("input", { bubbles: true }));
+        box.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", keyCode: 13, which: 13, bubbles: true }));
+      }
+    }, t);
+    // Each item's delete button clicked.
+    await step(() => { for (const b of Array.from(list.querySelectorAll("button.destroy"))) b.click(); }, t);
+    // The same items put in by script alone, no events.
+    await step(() => {
+      for (let i = 0; i < ITEMS; i++) {
+        const li = d.createElement("li"), div = d.createElement("div");
+        const box = d.createElement("input"); box.type = "checkbox"; box.className = "toggle";
+        const label = d.createElement("label"); label.textContent = "Something to do " + i;
+        const del = d.createElement("button"); del.className = "destroy";
+        div.className = "view"; div.append(box, label, del); li.append(div); list.appendChild(li);
+      }
+    }, t);
+    await step(() => { for (const li of list.children) { li.classList.toggle("completed"); li.querySelector("input").checked = true; } }, t);
+    await step(() => { list.innerHTML = Array.from({ length: ITEMS }, (_, i) => `<li><div class="view"><input class="toggle" type="checkbox"><label>Item ${i}</label><button class="destroy"></button></div></li>`).join(""); }, t);
+    await step(() => { while (list.firstChild) list.firstChild.remove(); }, t);
+    if (r >= 2) rounds.push(t); // two to warm up
+  }
+  const sync = median(rounds.map(t => t.sync)), async_ = median(rounds.map(t => t.async));
+  window.__result = JSON.stringify({ sync: +sync.toFixed(2), async: +async_.toFixed(2), total: +(sync + async_).toFixed(2) });
+  document.getElementById("out").textContent = window.__result;
+};
+</script>

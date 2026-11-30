@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>li.completed label { text-decoration: line-through; } li { padding: 4px; }</style>
+<!-- As a TodoMVC app takes a new item: typed into the box, kept on Enter. -->
+<input class="new-todo" placeholder="What needs to be done?" autofocus>
+<ul id="list"></ul>
+<script>
+const box = document.querySelector(".new-todo"), list = document.getElementById("list");
+box.addEventListener("keydown", e => {
+  if (e.key !== "Enter" || !box.value) return;
+  const li = document.createElement("li"), div = document.createElement("div");
+  const toggle = document.createElement("input"); toggle.type = "checkbox"; toggle.className = "toggle";
+  const label = document.createElement("label"); label.textContent = box.value;
+  const del = document.createElement("button"); del.className = "destroy";
+  del.addEventListener("click", () => li.remove());
+  div.className = "view"; div.append(toggle, label, del); li.append(div); list.appendChild(li);
+  box.value = "";
+});
+</script>

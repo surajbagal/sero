@@ -45,6 +45,12 @@ let package = Package(
             // here but ceremony.
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Not part of Sero: a window with a default-configured WKWebView and
+        // nothing else, the baseline PERFORMANCE.md measures Sero against.
+        .executableTarget(
+            name: "WebBaseline",
+            path: "Sources/WebBaseline"
+        ),
         // Test-only: keeps every window the unit tests make off the screen.
         .target(
             name: "NoWindows",

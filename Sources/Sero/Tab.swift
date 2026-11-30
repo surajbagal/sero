@@ -1310,8 +1310,10 @@ final class Tab: ObservableObject, Identifiable {
         veils = css
         guard let controller = contentController else { return }
         var scripts: [WKUserScript] = []
+        let off = PerfSwitches.off
         func add(_ source: String, _ time: WKUserScriptInjectionTime, mainFrameOnly: Bool, in world: WKContentWorld,
                  line: UInt = #line) {
+            if PerfSwitches.leavesOut(line: line, inPage: world == .page, off: off) { return }
             scripts.append(Armed.script(source, time, mainFrameOnly: mainFrameOnly, in: world, line: line))
         }
         add(PopupGestureRelay.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)

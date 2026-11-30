@@ -248,8 +248,18 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       // agent's reads, checks and pictures (PageScripts, AgentControl)
       // keep their values back for good, even after a "show password"
       // button turns one into a text box.
+      var already = !!globalThis.__searchSecrets;
       var secrets = globalThis.__searchSecrets || (globalThis.__searchSecrets = new WeakSet());
       function keepSecret(box) { try { if (box) secrets.add(box); } catch (e) {} }
+      // A secret box swapped for another is watched for (watchSwaps) from
+      // the first box kept secret, here or by PageHands, which keeps its
+      // own in the same set: a page with none, most pages, has no watch
+      // over everything it adds and takes away (PERFORMANCE.md).
+      if (already) watchSwaps();
+      try {
+        var keep = secrets.add;
+        secrets.add = function (box) { watchSwaps(); return keep.call(secrets, box); };
+      } catch (e) { watchSwaps(); }
       // A password box, or a text box that says it takes the password (a
       // page that draws its own dots, or a "show password" left on).
       function passwordBox(el) {
@@ -348,27 +358,36 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       Array.prototype.forEach.call(document.querySelectorAll('input[type="password"]'), keepSecret);
       // A "show password" that swaps the box for a new one holding the
       // same value: the new one is as secret as the one it replaced.
-      try {
+      var watchingSwaps = false;
+      function watchSwaps() {
+        if (watchingSwaps) return;
+        watchingSwaps = true;
+        try {
         new MutationObserver(function (changes) {
           var gone = [], came = [];
           function inputs(node, into) {
             if (!node || node.nodeType !== 1) return;
             if (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA') into.push(node);
-            if (node.querySelectorAll) Array.prototype.push.apply(into, node.querySelectorAll('input, textarea'));
+            if (node.firstElementChild) Array.prototype.push.apply(into, node.querySelectorAll('input, textarea'));
           }
+          // What went first: only a secret box gone is worth looking at
+          // what came, and a page adding to itself took nothing away.
           changes.forEach(function (c) {
-            Array.prototype.forEach.call(c.removedNodes, function (n) { inputs(n, gone); });
-            Array.prototype.forEach.call(c.addedNodes, function (n) { inputs(n, came); });
+            for (var i = 0; i < c.removedNodes.length; i++) inputs(c.removedNodes[i], gone);
           });
           var held = gone.filter(function (b) { return secrets.has(b) && b.value; }).map(function (b) { return b.value; });
           if (!held.length) return;
+          changes.forEach(function (c) {
+            for (var i = 0; i < c.addedNodes.length; i++) inputs(c.addedNodes[i], came);
+          });
           var typed = gone.filter(function (b) { return touched.has(b) && b.value; }).map(function (b) { return b.value; });
           came.forEach(function (b) {
             if (held.indexOf(b.value) >= 0) keepSecret(b);
             if (typed.indexOf(b.value) >= 0) touch(b);
           });
         }).observe(document, { childList: true, subtree: true });
-      } catch (err) {}
+        } catch (err) {}
+      }
 
       // The password box, and the last box before it that could hold a name.
       // `near`, the box the caret is in: the password box it is, or the
@@ -465,10 +484,19 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       // labelled Next or Sign in) for the site's other hosts' accounts to
       // come; otherwise only accounts kept for this very host do (wide:
       // false).
-      function texty(el) {
+      // A box to type text into, by its kind alone. `texty` asks the same
+      // and whether it has a size, which lays the page out: asked last,
+      // after every other test, and never of a box another test already
+      // turns down. A page that types into a box and then adds to itself,
+      // as a to-do list does with every item, was laid out again on every
+      // key it was sent (PERFORMANCE.md).
+      function textKind(el) {
         if (!el || (el.tagName || '').toLowerCase() !== 'input' || el.disabled || el.readOnly) return false;
         var kind = (el.type || 'text').toLowerCase();
-        if (['text', 'email', 'tel', 'number'].indexOf(kind) < 0) return false;
+        return ['text', 'email', 'tel', 'number'].indexOf(kind) >= 0;
+      }
+      function texty(el) {
+        if (!textKind(el)) return false;
         var r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0;
       }
@@ -562,12 +590,12 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       // The name box of a sign-in that asks for the password on the next
       // page: "wide", "exact" (only this host's accounts), or nothing.
       function firstStep(el) {
-        if (!texty(el) || aside(el) || elsewhere(el) || !claimsName(el)) return null;
+        if (!textKind(el) || aside(el) || elsewhere(el) || !claimsName(el) || !texty(el)) return null;
         var scope = el.form || (el.closest && el.closest('form')) || document;
         if (otherForm.test(about(scope)) || otherPage.test(location.pathname.toLowerCase())) return null;
         var all = scope.querySelectorAll('input'), others = 0;
         for (var i = 0; i < all.length; i++) {
-          if (all[i] !== el && texty(all[i]) && !aside(all[i])) others++;
+          if (all[i] !== el && textKind(all[i]) && !aside(all[i]) && texty(all[i])) others++;
         }
         if (others > (vouched(el) ? 1 : 0)) return null;
         if (!vouched(el) && !scope.querySelector('button, input[type="submit"], input[type="image"], [role="button"]')) return null;
@@ -599,7 +627,7 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
         if (nameBox(el)) return el;
         var all = document.querySelectorAll('input'), seen = [];
         for (var i = 0; i < all.length; i++) {
-          if (texty(all[i]) && !aside(all[i])) seen.push(all[i]);
+          if (textKind(all[i]) && !aside(all[i]) && texty(all[i])) seen.push(all[i]);
           if (seen.length > 6) return null;
         }
         for (var j = 0; j < seen.length; j++) { if (nameBox(seen[j])) return seen[j]; }
@@ -616,7 +644,7 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       //
       // The box's row: the nearest few boxes around it, all of one character.
       function cells(el) {
-        if (!texty(el) || el.maxLength !== 1) return null;
+        if (!el || el.maxLength !== 1 || !texty(el)) return null;
         var up = el.parentElement;
         for (var i = 0; up && i < 4; i++, up = up.parentElement) {
           var row = Array.prototype.filter.call(up.querySelectorAll('input'), function (b) { return texty(b); });
@@ -634,8 +662,12 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
           || /\\\\d|0-9/.test(el.getAttribute('pattern') || '') || (el.maxLength >= 4 && el.maxLength <= 10);
       }
       function saysCode(el) { return tokens(el).indexOf('one-time-code') >= 0; }
+      // Its size (texty) asked last, as everywhere: asked on every focus.
       function codeBox(el) {
-        if (!texty(el) || forPasskeys(el)) return false;
+        if (!textKind(el) || forPasskeys(el)) return false;
+        return codeSays(el) && texty(el);
+      }
+      function codeSays(el) {
         if (saysCode(el) || cells(el)) return true;
         if (elsewhere(el) || vouched(el) || (el.type || '').toLowerCase() === 'email') return false;
         var said = words(el);
@@ -649,7 +681,7 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
         // Only "code": the one thing its form asks for, and for digits or a sign-in.
         var all = scope.querySelectorAll('input');
         for (var i = 0; i < all.length; i++) {
-          if (all[i] !== el && texty(all[i]) && !aside(all[i])) return false;
+          if (all[i] !== el && textKind(all[i]) && !aside(all[i]) && texty(all[i])) return false;
         }
         return digitsOnly(el) || looksLikeSignIn(el, scope);
       }
@@ -1063,11 +1095,16 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
         else if (!both && nameBox(el)) offer();
       }, true);
       // Plenty of sign-in buttons aren't in a form and never fire submit.
+      // One look for any number of clicks before it: a page that presses
+      // a hundred buttons in one go (a list's every Delete) had a hundred
+      // looks through the whole page queued, each finding the same.
+      var offering = false;
       document.addEventListener('click', function (e) {
         var el = e.target;
-        if (!el || !el.closest) return;
+        if (offering || !el || !el.closest) return;
         if (el.closest('button, input[type="submit"], [role="button"]')) {
-          setTimeout(offer, 0);
+          offering = true;
+          setTimeout(function () { offering = false; offer(); }, 0);
         }
       }, true);
 
