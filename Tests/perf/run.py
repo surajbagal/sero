@@ -53,11 +53,16 @@ def run(url, js, env, timeout, app):
         time.sleep(3)
         bench("go", tab, url)
         started = time.time()
+        covered = False
         while time.time() - started < timeout:
             time.sleep(2)
+            # A window another app covers gets no animation frames: the run
+            # would measure the wait, not the page. Said, and not counted.
+            if '"windowUncovered" : false' in bench("probe").replace('": ', '" : '):
+                covered = True
             value = bench("eval", tab, js)
             if value and value not in ("null", "undefined", "None", '""'):
-                return value
+                return ("covered " if covered else "") + value
         return "timeout"
     finally:
         for p in mine:
@@ -77,8 +82,12 @@ def main(argv):
         else: rest.append(a); i += 1
     url, js = rest
     if js.startswith("@"): js = open(js[1:]).read()
-    for _ in range(runs):
-        print(run(url, js, env, timeout, app), flush=True)
+    done = tries = 0
+    while done < runs and tries < runs * 3:
+        tries += 1
+        value = run(url, js, env, timeout, app)
+        print(value, flush=True)
+        if not value.startswith(("covered", "timeout")): done += 1
 
 if __name__ == "__main__":
     main(sys.argv[1:])

@@ -1088,9 +1088,23 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       }
 
       document.addEventListener('submit', offer, true);
+      // Whether Enter in this box could send a sign-in, asked before pair()
+      // looks for password boxes through the whole page: a big page's to-do
+      // box took that look on every item added (PERFORMANCE.md). The same
+      // answers as pair() and nameBox() give, by what they ask first: a
+      // password box; any box in a form; and outside one, a box can only be
+      // a sign-in's name (couldBeName with no form, firstStep) when it says
+      // so (vouched, claimsName) or is marked new-password (sayNothing).
+      function mayOffer(el) {
+        if (!el || el.tagName !== 'INPUT') return false;
+        if (passwordBox(el) || formOf(el)) return true;
+        return vouched(el) || claimsName(el) || sayNothing(el);
+      }
       document.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter') return;
-        var el = active(), both = pair(el);
+        var el = active();
+        if (!mayOffer(el)) return;
+        var both = pair(el);
         if (both && (el === both.pass || el === both.user)) offer();
         else if (!both && nameBox(el)) offer();
       }, true);

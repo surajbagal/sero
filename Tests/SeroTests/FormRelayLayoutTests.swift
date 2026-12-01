@@ -69,10 +69,13 @@ final class FormRelayLayoutTests: XCTestCase {
           box.dispatchEvent(new Event('input', { bubbles: true }));
           box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
         }
-        return document.querySelectorAll('#list li').length;
+        return document.getElementById('list').children.length;
         """)
         let typed = try await call(web, "return window.__counted.rects;") as? Int
         XCTAssertEqual(typed, 0, "a hundred items typed in: the page never laid out for the script")
+        let searched = try await call(web, "return window.__counted.looks;") as? Int
+        XCTAssertLessThanOrEqual(searched ?? .max, 1,
+                                 "looked through for password boxes once, as the box was focused, not on every Enter")
 
         _ = try await call(web, """
         window.__counted.rects = 0; window.__counted.looks = 0;
@@ -81,7 +84,8 @@ final class FormRelayLayoutTests: XCTestCase {
         return true;
         """)
         let counted = try await call(web, "return window.__counted;") as? [String: Any]
-        XCTAssertEqual(try await call(web, "return document.querySelectorAll('#list li').length;") as? Int, 0)
+        let left = try await call(web, "return document.querySelectorAll('#list li').length;") as? Int
+        XCTAssertEqual(left, 0)
         let looks = counted?["looks"] as? Int ?? .max
         XCTAssertLessThanOrEqual(looks, 4, "a hundred Deletes pressed: one look after them, not a hundred")
     }
