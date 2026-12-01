@@ -1,3 +1,4 @@
+Sero 1.2.2: faster pages. Sero's form helper no longer re-lays out the page on every key or searches it on every Enter; Speedometer 3.1 on an M1 Air went from 27.1 to 36.9.
 Sero 1.2.1: stay signed in after a restart, pinned extensions in the top bar, and security and crash fixes. Scripts driving Sero through ./bench need a session token; agents can't guess tokens in links; a page defining a property on localStorage, deleting a profile early, and tabs held after closing no longer crash or leak; closing the last window stops its sound.
 
 Sero 1.2: Google's real page speed score in the Marketing panel (PageSpeed Insights for mobile and desktop, lab metrics, real visitors' Core Web Vitals and what to fix first, checked only when you ask), this Mac's own page timings, and a quiet notice when a new version is out on GitHub. With 1.1's redesigned Marketing panel and its GEO and UTM tabs.

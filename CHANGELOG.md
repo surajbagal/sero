@@ -6,6 +6,17 @@ write themselves.
 
 ## Unreleased
 
+## 1.2.2 — 1 December 2026
+
+Faster pages:
+
+- Typing into a page no longer makes Sero's form helper lay the whole page out
+  again on every key, Enter no longer searches the whole page, and pages with
+  no password or secret field aren't watched for them. Pages that add items
+  as you type (to-do lists, chats, editors) stay fast. Speedometer 3.1 on a
+  MacBook Air M1: 27.1 → 36.9 (a plain WebKit window: 38.1). Details in
+  PERFORMANCE.md.
+
 ## 1.2.1 — 30 November 2026
 
 New:

@@ -287,6 +287,15 @@ enum WhatsNew {
     /// Newest first.
     static let notes: [Notes] = [
         Notes(
+            version: "1.2.2", date: "1 December 2026",
+            headline: "Faster pages, especially ones you type into.",
+            new: [],
+            better: [
+                "Typing into a page no longer makes Sero's form helper lay the whole page out again on every key, and Enter no longer searches the whole page. To-do lists, chats and editors that add items as you type stay fast: Speedometer 3.1 went from 27.1 to 36.9 on a MacBook Air M1.",
+            ],
+            fixed: []
+        ),
+        Notes(
             version: "1.2.1", date: "30 November 2026",
             headline: "Stay signed in after a restart, pinned extensions in the top bar, and security fixes.",
             new: [
