@@ -1,3 +1,4 @@
+Sero 1.3: Apple Intelligence on this Mac. Better titles and descriptions, an FAQ with valid schema and a summary for AI search in the Marketing panel; a new Write tab for ads, posts and campaign names; summarise and ask any page, with Show on page; suggested tab groups; and tidy tab titles. Free, private and offline, and nothing is applied by itself.
 Sero 1.2.2: faster pages. Sero's form helper no longer re-lays out the page on every key or searches it on every Enter; Speedometer 3.1 on an M1 Air went from 27.1 to 36.9.
 Sero 1.2.1: stay signed in after a restart, pinned extensions in the top bar, and security and crash fixes. Scripts driving Sero through ./bench need a session token; agents can't guess tokens in links; a page defining a property on localStorage, deleting a profile early, and tabs held after closing no longer crash or leak; closing the last window stops its sound.
 

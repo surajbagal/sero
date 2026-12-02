@@ -219,6 +219,12 @@ struct SeroApp: App {
                 Button("Unfold All Groups") { browser.foldAllGroups(false) }
                     .shortcut("view.unfoldGroups")
                     .disabled(!browser.canUnfoldAllGroups)
+                // Sero 1.3: Apple Intelligence suggests groups for the space's
+                // loose tabs, to apply or ignore.
+                if Intelligence.on(.groups, browser.prefs) {
+                    Button("✦ Group My Tabs") { TabGroupsPanel.show(for: browser) }
+                        .disabled(browser.groupableTabs.count < 3)
+                }
                 Divider()
                 Button("Reload Page") { browser.reload() }
                     .shortcut("view.reload")
@@ -267,6 +273,18 @@ struct SeroApp: App {
                     Button("Ask About This Page…") { browser.askAboutPage() }
                         .shortcut("view.ask")
                         .disabled(!(browser.active?.isWeb ?? false))
+                }
+                // Sero 1.3: Apple Intelligence, for the page in front.
+                if Intelligence.on(.summary, browser.prefs) || Intelligence.on(.ask, browser.prefs) {
+                    Divider()
+                    if Intelligence.on(.summary, browser.prefs) {
+                        Button("✦ Summarise This Page") { if let tab = browser.active { PageAIPanel.show(for: tab, in: browser, summarise: true) } }
+                            .disabled(!(browser.active?.isWeb ?? false))
+                    }
+                    if Intelligence.on(.ask, browser.prefs) {
+                        Button("✦ Ask This Page…") { if let tab = browser.active { PageAIPanel.show(for: tab, in: browser, summarise: false) } }
+                            .disabled(!(browser.active?.isWeb ?? false))
+                    }
                 }
                 Divider()
                 // Only once it is on (Settings › Browsing › Pages).

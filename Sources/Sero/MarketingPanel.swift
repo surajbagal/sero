@@ -30,6 +30,9 @@ import WebKit
 //   saved as CSV.
 // - UTM: campaign links built from saved templates, checked, and as a QR
 //   code; a link's right-click menu opens it with that link.
+// - Write (1.3, Apple Intelligence only): ad copy, posts, captions and
+//   campaign names from the page, written on this Mac. The SEO and GEO tabs
+//   get ✦ cards too (IntelligenceViews.swift).
 //
 // Nothing here sends anything anywhere unasked: the SERP tab opens a Google
 // search in a tab, as typing it would, the GEO tab fetches robots.txt,
@@ -42,8 +45,16 @@ final class MarketingModel: ObservableObject {
 
     enum Pane: String, CaseIterable, Identifiable {
         case seo = "SEO", geo = "GEO", speed = "Speed", tags = "Tags", serp = "SERP", utm = "UTM"
+        /// Sero 1.3: written by Apple Intelligence, only where it is on.
+        case write = "Write"
         var id: String { rawValue }
+
+        /// The tabs shown: Write only with Apple Intelligence and its switch on.
+        @MainActor static var shown: [Pane] { allCases.filter { $0 != .write || Intelligence.on(.write) } }
     }
+
+    /// The ✦ cards' work for the page in front (IntelligenceViews.swift).
+    let ai = MarketingAI()
 
     @Published var pane: Pane = .seo { didSet { refresh() } }
     @Published private(set) var pageTitle = ""
@@ -132,11 +143,29 @@ final class MarketingModel: ObservableObject {
     }
     private var front: Browser { browser ?? Browsers.frontBrowser }
     private var tab: Tab? { front.active }
+    /// The tab the panel reads, for the ✦ cards.
+    var frontTab: Tab? { tab }
+
+    /// What the SEO tab found for a check ("title", "description"), not
+    /// "Missing".
+    func checkValue(_ id: String) -> String {
+        guard let value = checks.first(where: { $0.id == id })?.value, value != "Missing" else { return "" }
+        return value
+    }
+
+    /// Use in UTM, on a campaign name the Write tab suggested.
+    func useCampaign(_ name: String) {
+        utm.campaign = CampaignName.normalise(name)
+        pane = .utm
+    }
 
     /// The tab in front, read again for the pane showing. `force`: the
     /// refresh button's, SEO and GEO read again even for the same page.
     func refresh(force: Bool = false) {
+        if ai.marketing == nil { ai.marketing = self }
+        if pane == .write, !Intelligence.on(.write) { pane = .seo; return }
         guard let tab, tab.isWeb, let page = tab.built else {
+            ai.reset()
             pageTitle = ""
             pageHost = ""
             pageAddress = ""
@@ -151,6 +180,7 @@ final class MarketingModel: ObservableObject {
         if address != lastPage {
             cleared = []
             lastPage = address
+            ai.reset()
             checks = []; outline = []; geo = nil
             speed = [:]; speedFailure = [:]; timings = nil
         }
@@ -170,7 +200,7 @@ final class MarketingModel: ObservableObject {
         case .tags: readTags(page)
         case .serp: if address?.host?.contains("google.") == true { markResults() }
         case .speed: readTimings(page)
-        case .seo, .geo, .utm: break
+        case .seo, .geo, .utm, .write: break
         }
     }
 
@@ -1297,7 +1327,7 @@ struct MarketingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Hero(model: model, rings: model.pane != .serp && model.pane != .utm)
+            Hero(model: model, rings: model.pane != .serp && model.pane != .utm && model.pane != .write)
             Tabs(model: model)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1313,6 +1343,7 @@ struct MarketingView: View {
                     case .tags: TagsPane(model: model)
                     case .serp: SERPPane(model: model)
                     case .utm: UTMPane(model: model)
+                    case .write: WritePane(ai: model.ai, useCampaign: model.useCampaign)
                     }
                 }
                 .padding(12)
@@ -1391,7 +1422,7 @@ private struct Tabs: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(MarketingModel.Pane.allCases) { pane in
+            ForEach(MarketingModel.Pane.shown) { pane in
                 let on = model.pane == pane
                 Button {
                     model.pane = pane
@@ -1431,6 +1462,10 @@ private struct SEOPane: View {
                 MCard(title: group.name) {
                     CheckRows(checks: group.checks, copyable: ["title", "description", "canonical"])
                 }
+                // Sero 1.3: better titles and descriptions, under their checks.
+                if group.name == model.seoGroups.first?.name, Intelligence.on(.seo) {
+                    SEOIdeasCard(ai: model.ai)
+                }
             }
             if !model.outline.isEmpty {
                 MCard {
@@ -1460,6 +1495,11 @@ private struct GEOPane: View {
     var body: some View {
         if let geo = model.geo {
             FixCard(fixes: MarketingScore.fixFirst(geo.sections.flatMap(\.checks)), copy: model.copyGEOReport)
+            // Sero 1.3: the summary and FAQ the readiness checks ask for.
+            if Intelligence.on(.geo) {
+                GEOOverviewCard(ai: model.ai)
+                GEOFAQCard(ai: model.ai)
+            }
             let allowed = geo.allowedCount
             let total = geo.crawlers.count
             MCard(title: "AI crawlers",

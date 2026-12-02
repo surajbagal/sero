@@ -6,6 +6,40 @@ write themselves.
 
 ## Unreleased
 
+## 1.3.0 — 2 December 2026
+
+Apple Intelligence, on this Mac. Everything it writes carries a ✦ badge and
+is a suggestion: nothing is applied or sent by itself, nothing leaves the
+Mac, and there is no account or key. It needs macOS 26 and Apple
+Intelligence turned on; anywhere else none of it shows and Sero works as
+before. Settings › Browsing › Apple Intelligence has a switch for each.
+
+New:
+
+- Marketing › SEO: Better titles and Better descriptions, three at a time
+  (Write 3 more), each with its length checked against Google's ranges
+  (titles 30–60 characters, descriptions 120–158) and a Copy button.
+- Marketing › GEO: How AI sees this page, a two-sentence summary and a
+  suggested summary for the top of the page; and FAQ for this page, up to
+  five questions answered only from the page's text (an answer with a
+  number or words the page doesn't have is left out), with Copy questions
+  and Copy FAQ schema, FAQPage JSON-LD built by Sero, never by the model.
+- Marketing › Write, a new tab after UTM: Google Ads headlines (30
+  characters) and descriptions (90), a LinkedIn post, an Instagram caption,
+  or campaign names in lowercase-hyphen form with Use in UTM; Friendly,
+  Professional or Bold; every line's length checked; Write again, Copy all.
+- Summarise This Page and Ask This Page, in the site card and the View
+  menu: three bullets and the read time; answers from the page, and Show on
+  page scrolls to the sentence that says so and highlights it.
+- View › Group My Tabs: named groups for the space's loose tabs, shown in a
+  sheet to apply as tab groups or ignore.
+- Tidy tab titles, from the original project: long page titles shortened to
+  what the page is about. Off unless turned on.
+
+The page goes to the model as a short digest (title, description, headings,
+first paragraphs, address, hours and phone), read only when a ✦ button is
+pressed: no page script runs on its own, so pages are as fast as in 1.2.2.
+
 ## 1.2.2 — 1 December 2026
 
 Faster pages:

@@ -778,6 +778,23 @@ final class Preferences: ObservableObject {
         didSet { store.set(marketing, forKey: "marketing.tools") }
     }
 
+    /// Sero 1.3: the Apple Intelligence features (Intelligence.swift) turned
+    /// off in Settings › Browsing › Apple Intelligence, by their ids. Each is
+    /// on unless turned off, and only ever on a Mac that has Apple
+    /// Intelligence; Tidy tab titles has its own switch below.
+    @Published var intelligenceOff: Set<String> {
+        didSet { store.set(intelligenceOff.sorted(), forKey: "intelligence.off") }
+    }
+
+    /// Tidy tab titles (TidyTitles.swift): Apple Intelligence shortens long
+    /// page titles. Off unless turned on.
+    @Published var tidiesTitles: Bool {
+        didSet {
+            store.set(tidiesTitles, forKey: "tabs.tidy")
+            if tidiesTitles != oldValue { TidyTitles.turned(tidiesTitles) }
+        }
+    }
+
     /// Capture… in the View menu (see Snap.swift). On unless turned off.
     @Published var capturesPages: Bool {
         didSet { store.set(capturesPages, forKey: "pages.capture") }
@@ -1631,6 +1648,8 @@ final class Preferences: ObservableObject {
         // On for everyone who never touched it.
         capturesPages = store.object(forKey: "pages.capture") as? Bool ?? true
         marketing = store.bool(forKey: "marketing.tools")
+        intelligenceOff = Set(store.stringArray(forKey: "intelligence.off") ?? [])
+        tidiesTitles = store.bool(forKey: "tabs.tidy")
         copiesCapturesOnly = store.bool(forKey: "pages.capture.copyOnly")
         // On for everyone who never touched it.
         let styles = store.object(forKey: "sites.styles") as? Bool ?? true

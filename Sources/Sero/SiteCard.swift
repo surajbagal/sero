@@ -421,6 +421,15 @@ struct SiteCard: View {
                     after { MarketingPanel.toggle(for: browser) }
                 }
             }
+            // Sero 1.3: Apple Intelligence, on this Mac, for a web page.
+            if tab.isWeb, tab.pageAddress != nil {
+                if Intelligence.on(.summary, prefs) {
+                    Row("✦ Summarise This Page") { after { PageAIPanel.show(for: tab, in: browser, summarise: true) } }
+                }
+                if Intelligence.on(.ask, prefs) {
+                    Row("✦ Ask This Page…") { after { PageAIPanel.show(for: tab, in: browser, summarise: false) } }
+                }
+            }
             zoom
             blocker
             if let url = tab.pageAddress, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {

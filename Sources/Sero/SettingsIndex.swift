@@ -81,6 +81,8 @@ enum SettingsIndex {
         .init(id: "reading", page: .browsing, title: "Reading mode", icon: "doc.plaintext"),
         .init(id: "video", page: .browsing, title: "Video", icon: "play.rectangle"),
         .init(id: "pages", page: .browsing, title: "Pages", icon: "doc.richtext"),
+        // Sero 1.3: only on a Mac that can run Apple Intelligence.
+        .init(id: "intelligence", page: .browsing, title: "Apple Intelligence", icon: "sparkles"),
 
         .init(id: "arc", page: .spaces, title: "Coming from Arc?", icon: "arrow.down.forward.square"),
         .init(id: "spaces", page: .spaces, title: "Spaces and profiles", icon: "rectangle.3.group"),
@@ -498,6 +500,33 @@ enum SettingsIndex {
               title: "PageSpeed Insights key", detail: "Optional: for more speed checks than Google allows without one",
               more: "A free API key from Google Cloud (enable the PageSpeed Insights API, then Credentials › Create API key). Kept in the keychain, sent only to Google with a speed check. Without one, a few checks a minute still work.",
               words: ["pagespeed", "api key", "google", "lighthouse", "core web vitals", "speed"], parent: "marketing.tools"),
+        .init(id: "intelligence.here", group: "intelligence", icon: "lock.laptopcomputer",
+              title: "Runs on this Mac", detail: "Written by the model built into macOS. Nothing leaves this Mac",
+              more: "No account, no key and no network: the page's text is read on this Mac and stays there. Everything it writes is a suggestion with a ✦ badge, to copy or apply yourself; nothing is applied or sent by itself. Needs Apple Intelligence turned on in System Settings.",
+              words: ["apple intelligence", "ai", "on device", "private", "offline", "foundation models"]),
+        .init(id: "intelligence.seo", group: "intelligence", icon: "textformat",
+              title: "Better titles and descriptions", detail: "Marketing › SEO: three titles and descriptions within Google's lengths",
+              keys: ["intelligence.off"], words: ["apple intelligence", "ai", "seo", "title", "meta description", "rewrite"]),
+        .init(id: "intelligence.geo", group: "intelligence", icon: "questionmark.bubble",
+              title: "Summary and FAQ for AI search", detail: "Marketing › GEO: how AI sees the page, and an FAQ with its schema",
+              more: "The FAQ's answers use only what the page says; a question the page doesn't answer is left out. The FAQPage JSON-LD is built by Sero from the answers, so it is always valid.",
+              keys: ["intelligence.off"], words: ["apple intelligence", "ai", "geo", "faq", "schema", "json-ld", "summary"]),
+        .init(id: "intelligence.write", group: "intelligence", icon: "pencil.line",
+              title: "Write tab", detail: "Marketing › Write: Google Ads, LinkedIn, Instagram and campaign names",
+              keys: ["intelligence.off"], words: ["apple intelligence", "ai", "ads", "copy", "linkedin", "instagram", "caption", "utm", "campaign"]),
+        .init(id: "intelligence.summary", group: "intelligence", icon: "text.alignleft",
+              title: "Summarise this page", detail: "In the site card and the View menu: three bullets and a read time",
+              keys: ["intelligence.off"], words: ["apple intelligence", "ai", "summary", "summarize", "tldr"]),
+        .init(id: "intelligence.ask", group: "intelligence", icon: "text.bubble",
+              title: "Ask this page", detail: "Answers from the page, and Show on page highlights where it says so",
+              keys: ["intelligence.off"], words: ["apple intelligence", "ai", "question", "ask", "chat"]),
+        .init(id: "intelligence.groups", group: "intelligence", icon: "rectangle.3.group",
+              title: "Group my tabs", detail: "View › Group My Tabs suggests named groups, to apply or ignore",
+              keys: ["intelligence.off"], words: ["apple intelligence", "ai", "tab groups", "organise", "organize", "sort"]),
+        .init(id: "tabs.tidy", group: "intelligence", icon: "textformat.size.smaller",
+              title: "Tidy tab titles", detail: "Long page titles shortened to what the page is about",
+              more: "A tab you named keeps its name, and a page's own title comes back when it changes, until that one is tidied too. Private tabs keep their own titles. Copied links use the page's own title.",
+              keys: ["tabs.tidy"], words: ["apple intelligence", "ai", "title", "short", "clean", "tidy", "arc"]),
         .init(id: "pages.capture.copyOnly", group: "pages", icon: "doc.on.clipboard",
               title: "Copy captures only", detail: "The picture goes on the clipboard, with no PNG saved in your downloads folder",
               keys: ["pages.capture.copyOnly"], words: ["screenshot", "capture", "clipboard", "copy", "png", "downloads", "save"],
@@ -825,7 +854,7 @@ enum SettingsIndex {
         case "privacy.clickIDs": return ClickIDs.possible
         case "privacy.gpc": return PrivacySignal.possible
         case "privacy.httpsFirst": return HTTPSFirst.possible
-        default: return true
+        default: return item.group != "intelligence" || Intelligence.offered
         }
     }
 

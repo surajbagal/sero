@@ -216,9 +216,26 @@ enum WhatsNew {
         // the panel is off until turned on.
         Toggle(title: "Marketing tools", detail: "SEO, GEO and page speed scores, marketing tags, Google results by city and UTM links for the page in front.",
                since: "1.2.0", get: { $0.marketing }, set: { $0.marketing = $1 }),
+        // 1.3.0: Apple Intelligence, only on a Mac that has it. The first
+        // three are on unless turned off; they are here so they are met.
+        Toggle(title: "✦ Write with Apple Intelligence", detail: "Better titles and descriptions, an FAQ with its schema, ad copy, posts and campaign names in the Marketing panel. On this Mac.",
+               since: "1.3.0", get: { prefs in ["seo", "geo", "write"].contains { !prefs.intelligenceOff.contains($0) } },
+               set: { prefs, on in for id in ["seo", "geo", "write"] { if on { prefs.intelligenceOff.remove(id) } else { prefs.intelligenceOff.insert(id) } } },
+               shown: { _ in Intelligence.available }),
+        Toggle(title: "✦ Summarise and ask this page", detail: "In the site card: three bullets, and answers that show where the page says so.",
+               since: "1.3.0", get: { !$0.intelligenceOff.contains("summary") || !$0.intelligenceOff.contains("ask") },
+               set: { prefs, on in for id in ["summary", "ask"] { if on { prefs.intelligenceOff.remove(id) } else { prefs.intelligenceOff.insert(id) } } },
+               shown: { _ in Intelligence.available }),
+        Toggle(title: "✦ Group my tabs", detail: "View › Group My Tabs suggests named groups for the space's tabs, to apply or ignore.",
+               since: "1.3.0", get: { !$0.intelligenceOff.contains("groups") },
+               set: { prefs, on in if on { prefs.intelligenceOff.remove("groups") } else { prefs.intelligenceOff.insert("groups") } },
+               shown: { _ in Intelligence.available }),
+        Toggle(title: "Tidy tab titles", detail: "Long page titles shortened to what the page is about, by Apple Intelligence on this Mac.",
+               since: "1.3.0", get: { $0.tidiesTitles }, set: { $0.tidiesTitles = $1 }, shown: { _ in Intelligence.available }),
     ]
 
     static let releases: [Release] = [
+        Release(version: "1.3.0"),
         Release(version: "1.2.0"),
         Release(version: "1.0.0"),
     ]
@@ -286,6 +303,20 @@ enum WhatsNew {
 
     /// Newest first.
     static let notes: [Notes] = [
+        Notes(
+            version: "1.3.0", date: "2 December 2026",
+            headline: "Apple Intelligence, on this Mac: it writes, summarises, answers and sorts tabs. Free, private, offline.",
+            new: [
+                "Marketing › SEO: three better titles and descriptions for the page, with their lengths checked, to copy.",
+                "Marketing › GEO: how an AI search tool reads the page, a summary for its top, and an FAQ answered only from the page, with FAQPage schema built by Sero.",
+                "Marketing › Write: Google Ads headlines and descriptions, a LinkedIn post, an Instagram caption or UTM campaign names from the page, in a friendly, professional or bold tone, with lengths checked.",
+                "Summarise this page and Ask this page, in the site card: three bullets with the read time, and answers with Show on page, which scrolls to the sentence that says so and highlights it.",
+                "View › Group My Tabs suggests named groups for the space's tabs, to apply or ignore. Tidy tab titles shortens long page titles; it is off unless turned on.",
+                "Settings › Browsing › Apple Intelligence has a switch for each. Everything runs on this Mac with the model built into macOS 26, nothing is applied or sent by itself, and on a Mac without Apple Intelligence none of it shows.",
+            ],
+            better: [],
+            fixed: []
+        ),
         Notes(
             version: "1.2.2", date: "1 December 2026",
             headline: "Faster pages, especially ones you type into.",

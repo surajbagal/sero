@@ -3416,6 +3416,12 @@ final class Bench {
             // seen is checked on a release candidate instead.
             answer(["error": "visible is switched off: it made a window, and no bench verb makes one for now — check this on a release candidate"])
 
+        case "intelligence":
+            // Sero 1.3's Apple Intelligence features on a bench tab, with the
+            // real model and the panels' own prompts: what each would show.
+            // Nothing is applied but by "groups apply".
+            benchIntelligence(request, browser: browser, answer)
+
         case "ai":
             // The AI add-on's requests against a stand-in on this Mac: "mock"
             // points every provider at it, "key" keeps a made-up key for the
@@ -6240,9 +6246,9 @@ final class Bench {
 
         default:
             answer(["error": "unknown command “\(verb)”", "commands": [
-                "tabs", "open", "go", "openmark", "close", "wait", "sleep", "select", "text", "nowplaying", "agent", "kept", "eval", "picturemenu", "click", "type", "submit", "shot", "snap", "probe", "key", "textcheck", "resize", "hit", "pointer", "film", "float", "window", "pages", "picture", "pdf", "place", "group", "tospace", "field", "bookmark", "marks", "menu", "keyeq", "fill", "pin", "middle", "windows", "alive", "quit", "towindow", "news", "pull", "magnify", "wheel", "notches", "space", "split", "strip", "column", "fold", "consent", "devtools", "update", "site", "little", "ui", "import", "import-preview", "import-file", "import-file-start", "import-file-status", "import-file-cancel", "remove-folder", "passwords", "accounts", "find", "answer", "visible", "seam", "ai", "notifications", "popups", "suggest", "translate", "profile", "settings",
+                "tabs", "open", "go", "openmark", "close", "wait", "sleep", "select", "text", "nowplaying", "agent", "kept", "eval", "picturemenu", "click", "type", "submit", "shot", "snap", "probe", "key", "textcheck", "resize", "hit", "pointer", "film", "float", "window", "pages", "picture", "pdf", "place", "group", "tospace", "field", "bookmark", "marks", "menu", "keyeq", "fill", "pin", "middle", "windows", "alive", "quit", "towindow", "news", "pull", "magnify", "wheel", "notches", "space", "split", "strip", "column", "fold", "consent", "devtools", "update", "site", "little", "ui", "import", "import-preview", "import-file", "import-file-start", "import-file-status", "import-file-cancel", "remove-folder", "passwords", "accounts", "find", "answer", "visible", "seam", "ai", "intelligence", "notifications", "popups", "suggest", "translate", "profile", "settings",
 
-                "tabs", "open", "go", "openmark", "close", "wait", "sleep", "select", "text", "nowplaying", "player", "agent", "eval", "click", "type", "submit", "shot", "snap", "probe", "key", "textcheck", "resize", "hit", "pointer", "film", "float", "window", "pages", "picture", "pdf", "place", "group", "tospace", "field", "bookmark", "marks", "menu", "keyeq", "fill", "pin", "middle", "windows", "alive", "quit", "towindow", "news", "pull", "magnify", "wheel", "notches", "space", "split", "strip", "column", "fold", "consent", "devtools", "update", "site", "little", "ui", "import", "import-preview", "import-file", "import-file-start", "import-file-status", "import-file-cancel", "remove-folder", "passwords", "accounts", "find", "answer", "visible", "seam", "ai", "notifications", "popups", "suggest", "translate", "profile", "settings",
+                "tabs", "open", "go", "openmark", "close", "wait", "sleep", "select", "text", "nowplaying", "player", "agent", "eval", "click", "type", "submit", "shot", "snap", "probe", "key", "textcheck", "resize", "hit", "pointer", "film", "float", "window", "pages", "picture", "pdf", "place", "group", "tospace", "field", "bookmark", "marks", "menu", "keyeq", "fill", "pin", "middle", "windows", "alive", "quit", "towindow", "news", "pull", "magnify", "wheel", "notches", "space", "split", "strip", "column", "fold", "consent", "devtools", "update", "site", "little", "ui", "import", "import-preview", "import-file", "import-file-start", "import-file-status", "import-file-cancel", "remove-folder", "passwords", "accounts", "find", "answer", "visible", "seam", "ai", "intelligence", "notifications", "popups", "suggest", "translate", "profile", "settings",
             ]])
         }
     }
@@ -6959,6 +6965,93 @@ final class Bench {
     /// window's, which is in no row.
     private func page(_ request: [String: Any], in browser: Browser) -> Tab? {
         request["little"] as? Bool == true ? LittleWindow.all.last?.tab : find(request, in: browser)
+    }
+
+    private func benchIntelligence(_ request: [String: Any], browser: Browser, _ answer: @escaping ([String: Any]) -> Void) {
+        let action = request["action"] as? String ?? "state"
+        let model = Intelligence.model
+        if action == "state" {
+            answer(["status": "\(Intelligence.status)", "on": Intelligence.Feature.allCases.filter { Intelligence.on($0) }.map(\.rawValue),
+                    "tidy": browser.prefs.tidiesTitles])
+            return
+        }
+        if action == "groups" {
+            let groups = TabGroupsModel.shared
+            if request["apply"] as? Bool == true {
+                let before = browser.tabGroups.count
+                groups.apply()
+                answer(["made": browser.tabGroups.count - before, "groups": browser.tabGroups.map(\.name)])
+                return
+            }
+            groups.suggest(for: browser)
+            Task { @MainActor in
+                while groups.job.working { try? await Task.sleep(nanoseconds: 100_000_000) }
+                var result: [String: Any] = ["groups": (groups.job.value ?? []).map { plan in ["name": plan.name, "tabs": plan.members.map(groups.title(of:))] }]
+                if let failure = groups.job.failure { result["error"] = failure }
+                answer(result)
+            }
+            return
+        }
+        if action == "tidy" {
+            guard let tab = find(request, in: browser) else { answer(missing(request)); return }
+            answer(["label": tab.label, "title": tab.title, "tidy": tab.tidy?.text ?? ""])
+            return
+        }
+        guard let tab = find(request, in: browser) else { answer(missing(request)); return }
+        Task { @MainActor in
+            let started = Date()
+            func done(_ result: [String: Any]) {
+                var result = result
+                result["seconds"] = (Date().timeIntervalSince(started) * 10).rounded() / 10
+                answer(result)
+            }
+            guard let digest = await Intelligence.digest(of: tab) else { done(["error": "no page"]); return }
+            do {
+                switch action {
+                case "digest":
+                    done(["text": digest.text(budget: Intelligence.shortBudgets[0]), "facts": digest.facts, "minutes": digest.readMinutes])
+                case "titles", "descriptions":
+                    let lines = try await Intelligence.ask(digest) { page in
+                        action == "titles" ? try await model.titles(page: page, current: digest.title, avoiding: [])
+                            : try await model.descriptions(page: page, current: digest.description, avoiding: [])
+                    }
+                    let rule: LengthRule = action == "titles" ? .title : .description
+                    done(["options": lines.map { "\($0) [\(LengthCheck($0, rule).label)]" }])
+                case "overview":
+                    let made = try await Intelligence.ask(digest) { try await model.overview(page: $0) }
+                    done(["summary": made.summary, "suggested": made.suggested])
+                case "faq":
+                    let made = try await Intelligence.ask(digest) { try await model.faq(page: $0) }
+                    let kept = MarketingAI.grounded(made, in: digest)
+                    done(["asked": made.map { "\($0.pair.question) → \($0.pair.answer) [\($0.answered)]" },
+                          "kept": kept.map(\.question), "schema": FAQSchema.json(kept)])
+                case "write":
+                    let format = WriteFormat.allCases.first { $0.rawValue.lowercased().hasPrefix((request["format"] as? String ?? "").lowercased()) } ?? .ads
+                    let tone = WriteTone.allCases.first { $0.rawValue.lowercased() == (request["tone"] as? String ?? "").lowercased() } ?? .friendly
+                    let draft = try await Intelligence.ask(digest) { try await model.write(format, tone: tone, page: $0) }
+                    done(["format": format.rawValue, "tone": tone.rawValue,
+                          "sections": format.sections(of: draft).map { section in
+                              [section.title: section.lines.map { line in section.rule.map { "\(line) [\(LengthCheck(line, $0).short)]" } ?? line }]
+                          }])
+                case "summary":
+                    let bullets = try await Intelligence.ask(digest, budgets: Intelligence.longBudgets) { try await model.summary(page: $0) }
+                    done(["bullets": bullets, "minutes": digest.readMinutes])
+                case "ask":
+                    let question = request["text"] as? String ?? ""
+                    let found = try await Intelligence.ask(digest, budgets: Intelligence.longBudgets) { try await model.answer(question, page: $0) }
+                    let page = PageAIModel.shared
+                    page.use(tab)
+                    page.answer.set(found)
+                    page.show()
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    done(["answer": found.text, "quote": found.quote, "found": found.found, "shown": page.shownOnPage as Any])
+                default:
+                    done(["error": "usage: intelligence state | digest ID | titles ID | descriptions ID | overview ID | faq ID | write ID FORMAT TONE | summary ID | ask ID TEXT | groups [apply] | tidy ID"])
+                }
+            } catch {
+                done(["error": IntelligenceError.message(for: error)])
+            }
+        }
     }
 
     private func missing(_ request: [String: Any]) -> [String: Any] {

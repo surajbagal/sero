@@ -369,7 +369,7 @@ struct SettingsPanel: View {
     }
 
     private func groups(of page: Page) -> some View {
-        ForEach(SettingsIndex.groups(of: page)) { group in
+        ForEach(SettingsIndex.groups(of: page).filter { !SettingsIndex.items(in: $0.id).isEmpty }) { group in
             GroupBlock(title: group.title, icon: group.icon) {
                 Card { rows(SettingsIndex.items(in: group.id).filter(shown), searched: false) }
             }
@@ -812,6 +812,14 @@ struct SettingsPanel: View {
         case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "pages.capture": Switch(on: $prefs.capturesPages)
         case "marketing.tools": Switch(on: $prefs.marketing)
+        case "intelligence.here":
+            Always(text: Intelligence.status == .available ? "On this Mac"
+                   : Intelligence.status == .downloading ? "Downloading" : "Off in System Settings")
+        case let id where id.hasPrefix("intelligence."):
+            let feature = String(id.dropFirst("intelligence.".count))
+            Switch(on: Binding(get: { !prefs.intelligenceOff.contains(feature) },
+                               set: { on in if on { prefs.intelligenceOff.remove(feature) } else { prefs.intelligenceOff.insert(feature) } }))
+        case "tabs.tidy": Switch(on: $prefs.tidiesTitles)
         case "marketing.pagespeedKey": PageSpeedKeyBox()
         case "pages.capture.copyOnly": Switch(on: $prefs.copiesCapturesOnly)
         case "sites.styles": SiteStylesControl(prefs: prefs)

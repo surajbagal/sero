@@ -91,6 +91,9 @@
                                        each timed until the window has caught up; go: then Return, timed
                                        until the page is loading
     ./bench visible ID                 switched off: it made a window (off screen), and no verb makes one for now
+    ./bench intelligence state | digest ID | titles ID | descriptions ID | overview ID | faq ID | write ID FORMAT TONE |
+                       summary ID | ask ID TEXT | groups [apply] | tidy ID
+                                       Sero 1.3's Apple Intelligence features on a tab, with the real model → what each shows
     ./bench ai mock URL | key PROVIDER KEY | ask PROVIDER MODEL TEXT | read ID | check TEXT | signin | engine [PATH MODELS] | use PROVIDER [MODEL] | summarize ID | question ID TEXT | agree | state | picture DIR
                                        test run: the AI add-on's requests, against a stand-in on this Mac;
                                        what of a page would go to the model, and an answer checked against it
@@ -631,6 +634,19 @@ def main(argv):
         elif args[0] in ("agree", "state") and len(args) == 1: pass
         elif args[0] == "picture" and len(args) == 2: request["path"] = args[1]
         elif args[0] == "check" and len(args) == 2: request["text"] = args[1]
+        else: sys.exit(usage)
+    elif verb == "intelligence":
+        usage = "usage: bench intelligence state | digest ID | titles ID | descriptions ID | overview ID | faq ID | write ID FORMAT TONE | summary ID | ask ID TEXT | groups [apply] | tidy ID"
+        if not args: args = ["state"]
+        request["action"] = args[0]
+        if args[0] == "state" and len(args) == 1: pass
+        elif args[0] in ("digest", "titles", "descriptions", "overview", "faq", "summary", "tidy") and len(args) == 2: request["id"] = args[1]
+        elif args[0] == "write" and len(args) in (2, 3, 4):
+            request["id"] = args[1]
+            if len(args) > 2: request["format"] = args[2]
+            if len(args) > 3: request["tone"] = args[3]
+        elif args[0] == "ask" and len(args) == 3: request["id"], request["text"] = args[1], args[2]
+        elif args[0] == "groups" and args[1:] in ([], ["apply"]): request["apply"] = args[1:] == ["apply"]
         else: sys.exit(usage)
     elif verb == "answer":
         if args not in (["once"], ["always"], ["no"], ["screen"], ["window"], ["noscreen"]):
