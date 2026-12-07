@@ -772,6 +772,8 @@ final class Tab: ObservableObject, Identifiable {
     var onPictureItems: ((Tab, URL) -> [NSMenuItem])?
     /// Check as Ad Creative on a picture or video (CreativeChecker.swift).
     var onCreativeItem: ((Tab, URL, Bool) -> Void)?
+    /// Check as Ad Creative on a streamed video: its frame and that frame's corner.
+    var onStreamedCreative: ((Tab, WKFrameInfo, CGPoint) -> Void)?
     /// Where the last image right-clicked came from (see ImageMenu.swift).
     var imageFrame: WKFrameInfo? { images.frame }
     var searchName: (() -> String?)?
@@ -1149,6 +1151,10 @@ final class Tab: ObservableObject, Identifiable {
         web.onCreative = { [weak self] url, video in
             guard let self else { return }
             self.onCreativeItem?(self, url, video)
+        }
+        web.onStreamed = { [weak self] frame, origin in
+            guard let self else { return }
+            self.onStreamedCreative?(self, frame, origin)
         }
         web.onSearch = { [weak self] text in
             guard let self else { return }
@@ -2490,6 +2496,7 @@ final class Tab: ObservableObject, Identifiable {
         web.onImage = nil
         web.pictureItems = nil
         web.onCreative = nil
+        web.onStreamed = nil
         web.onSearch = nil
         web.stopLoading()
         // Every handler below is an empty closure rather than nil: some WebKit
@@ -2794,13 +2801,19 @@ final class PageView: WKWebView {
             }
         }
         picture = nil
-        // Over a video: Check as Ad Creative after WebKit's Copy Video
-        // Address, which tells it the address (no page script needed).
-        if Shared.prefs.creativeMenu,
-           let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyMediaLink" }) {
-            let copy = menu.items[index]
-            copyMedia = (copy.target, copy.action)
-            menu.insertItem(creativeItem(url: nil, video: true), at: index + 1)
+        // Over a video: Check as Ad Creative, after WebKit's video items.
+        // WebKit offers Copy Video Address only for a plain file, so most
+        // ads (streamed in pieces) and any video under a page's own layer
+        // are found by the right-click itself (ImageRelay), told just before.
+        let told = video.flatMap { Date().timeIntervalSince($0.at) < PictureMenu.fresh ? $0 : nil }
+        video = nil
+        if Shared.prefs.creativeMenu, let item = videoCreativeItem(menu, told: told, event: event) {
+            if let last = menu.items.lastIndex(where: { Self.mediaItems.contains($0.identifier?.rawValue ?? "") }) {
+                menu.insertItem(item, at: last + 1)
+            } else {
+                menu.insertItem(.separator(), at: 0)
+                menu.insertItem(item, at: 0)
+            }
         }
         // WebKit's Open Link, first in the menu, does just what a click on
         // the link does, a new tab for a target=_blank link and a peek from
@@ -3032,6 +3045,41 @@ final class PageView: WKWebView {
 
     /// WebKit's Copy Video Address, for Check as Ad Creative to learn the video's address.
     private var copyMedia: (target: AnyObject?, action: Selector?) = (nil, nil)
+    /// The video under the right-click (ImageRelay), for this menu only.
+    private var video: (url: URL?, frame: WKFrameInfo, client: CGPoint, at: Date)?
+    /// A streamed video's frame, and that frame's corner in this view.
+    private var streamed: (frame: WKFrameInfo, origin: CGPoint)?
+    /// Check as Ad Creative on a streamed video: its frames read from the page.
+    var onStreamed: ((WKFrameInfo, CGPoint) -> Void)?
+
+    static let mediaItems: Set<String> = [
+        "WKMenuItemIdentifierCopyMediaLink", "WKMenuItemIdentifierDownloadMedia", "WKMenuItemIdentifierOpenMediaInNewWindow",
+        "WKMenuItemIdentifierToggleFullScreen", "WKMenuItemIdentifierTogglePictureInPicture",
+        "WKMenuItemIdentifierShowHideMediaControls", "WKMenuItemIdentifierShowHideMediaStats", "WKMenuItemIdentifierToggleVideoViewer",
+    ]
+
+    func keepVideo(_ url: URL?, frame: WKFrameInfo, client: CGPoint) {
+        video = (url, frame, client, Date())
+    }
+
+    /// The item for the video under the right-click: its file fetched when
+    /// it is one, its frames read from the page when it streams.
+    private func videoCreativeItem(_ menu: NSMenu, told: (url: URL?, frame: WKFrameInfo, client: CGPoint, at: Date)?, event: NSEvent) -> NSMenuItem? {
+        guard !menu.items.contains(where: { $0.identifier?.rawValue == "SeroCheckAsAdCreative" }) else { return nil }
+        if let told {
+            if let url = told.url, StreamedVideo.isFile(url) { return creativeItem(url: url, video: true) }
+            let zoom = pageZoom * magnification
+            let here = convert(event.locationInWindow, from: nil)
+            let y = isFlipped ? here.y : bounds.height - here.y
+            streamed = (told.frame, CGPoint(x: here.x - told.client.x * zoom, y: y - told.client.y * zoom))
+            let item = creativeItem(url: nil, video: true)
+            item.tag = 2
+            return item
+        }
+        guard let copy = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyMediaLink" }) else { return nil }
+        copyMedia = (copy.target, copy.action)
+        return creativeItem(url: nil, video: true)
+    }
     /// Check as Ad Creative: the picture or video in the Creative Checker
     /// (CreativeChecker.swift), fetched through this page's own data store.
     var onCreative: ((URL, Bool) -> Void)?
@@ -3048,6 +3096,10 @@ final class PageView: WKWebView {
     @objc private func checkCreative(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL {
             onCreative?(url, item.tag == 1)
+            return
+        }
+        if item.tag == 2, let streamed {
+            onStreamed?(streamed.frame, streamed.origin)
             return
         }
         guard let action = copyMedia.action else { return }

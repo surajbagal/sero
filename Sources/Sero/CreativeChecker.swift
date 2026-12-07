@@ -63,6 +63,8 @@ final class CreativeModel: ObservableObject {
     private let store = Store.settings
     private var task: Task<Void, Never>?
     private var frameTask: Task<Void, Never>?
+    /// A streamed video's frames read from its page (record): no sound.
+    private var pageClip: URL?
     private var brandKey: String { "creative.brand." + spaceID }
 
     init() {
@@ -107,7 +109,7 @@ final class CreativeModel: ObservableObject {
         let started = Date()
         task = Task { [weak self] in
             do {
-                let facts = try await Intelligence.offMain {
+                let read = try await Intelligence.offMain {
                     try await CreativeAnalysis.analyse(url) { fraction, step in
                         Task { @MainActor in
                             guard let self, self.url == url, self.working else { return }
@@ -117,6 +119,12 @@ final class CreativeModel: ObservableObject {
                     }
                 }
                 guard let self, !Task.isCancelled, self.url == url else { return }
+                var facts = read
+                if url == self.pageClip {
+                    // Read from the page: the frames came, the sound didn't.
+                    facts.video?.hasAudio = true
+                    facts.video?.speechNote = "Sound isn't read from a streamed video: drop the file here to hear the voice"
+                }
                 self.facts = facts
                 self.working = false
                 PerfLog.mark("creative.check \(Int(Date().timeIntervalSince(started) * 1000)) ms")
@@ -128,6 +136,43 @@ final class CreativeModel: ObservableObject {
                 self.working = false
                 if error is CancellationError || Task.isCancelled { self.failure = "Stopped."; return }
                 self.failure = (error as? CreativeAnalysis.Failure)?.message ?? "Sero couldn't check this file."
+            }
+        }
+    }
+
+    /// A creative made first, then checked: a streamed video's frames,
+    /// read from its page into a clip in the checker's own folder.
+    func record(_ make: @escaping @MainActor (@escaping CreativeAnalysis.Progress) async throws -> URL) {
+        task?.cancel()
+        frameTask?.cancel()
+        fixes.cancel()
+        safer.cancel()
+        url = nil
+        facts = nil
+        report = nil
+        picture = nil
+        frame = nil
+        failure = nil
+        working = true
+        progress = 0
+        step = "Reading the video from the page"
+        task = Task { [weak self] in
+            do {
+                let file = try await make { fraction, step in
+                    Task { @MainActor in
+                        guard let self, self.working, self.url == nil else { return }
+                        self.progress = fraction
+                        self.step = step
+                    }
+                }
+                try Task.checkCancellation()
+                self?.pageClip = file
+                self?.open(file)
+            } catch {
+                guard let self, self.url == nil else { return }
+                self.working = false
+                if error is CancellationError || Task.isCancelled { self.failure = "Stopped."; return }
+                self.failure = (error as? StreamedVideo.Failure)?.message ?? "Sero couldn't read this video from the page."
             }
         }
     }
@@ -503,5 +548,128 @@ final class CreativeFetch: NSObject, WKDownloadDelegate {
     private func finish(_ file: URL?) {
         guard CreativeFetch.running.remove(self) != nil else { return }
         done(file)
+    }
+}
+
+// MARK: - a streamed video, read from its page
+
+extension StreamedVideo {
+    /// The video the right-click found (ImageRelay keeps it in Sero's world),
+    /// paused, with the page's own layers over it set aside so its frames
+    /// read clean. Runs once, on your click: no script stays behind.
+    static let ready = """
+    var v = window.__seroCreativeVideo;
+    if (!v || !v.isConnected) return null;
+    var was = { t: v.currentTime, paused: v.paused };
+    v.pause();
+    var box = v.getBoundingClientRect();
+    if (box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) {
+      v.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      box = v.getBoundingClientRect();
+    }
+    var hidden = [];
+    for (var n = v; n && n.parentElement && n !== document.body; n = n.parentElement) {
+      var kids = n.parentElement.children;
+      for (var i = 0; i < kids.length; i++) {
+        var k = kids[i];
+        if (k === n || k.contains(v)) continue;
+        var r = k.getBoundingClientRect();
+        if (r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom) continue;
+        hidden.push([k, k.style.getPropertyValue('visibility'), k.style.getPropertyPriority('visibility')]);
+        k.style.setProperty('visibility', 'hidden', 'important');
+      }
+    }
+    window.__seroCreativeKept = { was: was, hidden: hidden };
+    return { duration: v.duration, w: v.videoWidth, h: v.videoHeight, cover: getComputedStyle(v).objectFit === 'cover' };
+    """
+
+    /// To the moment `t`, its picture on screen: where the video's box is.
+    static let seek = """
+    var v = window.__seroCreativeVideo;
+    if (!v || !v.isConnected) return null;
+    if (Math.abs(v.currentTime - t) > 0.01) {
+      await new Promise(function (done) {
+        var timer = setTimeout(done, 4000);
+        v.addEventListener('seeked', function () { clearTimeout(timer); done(); }, { once: true });
+        v.currentTime = t;
+      });
+    }
+    for (var i = 0; i < 40 && v.readyState < 2; i++) await new Promise(function (done) { setTimeout(done, 50); });
+    await new Promise(function (done) { setTimeout(done, 60); });
+    var r = v.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+    """
+
+    /// The page as it was: the layers back, the moment, playing or not.
+    static let restore = """
+    var v = window.__seroCreativeVideo, kept = window.__seroCreativeKept;
+    if (!kept) return;
+    kept.hidden.forEach(function (h) { h[0].style.setProperty('visibility', h[1], h[2]); });
+    delete window.__seroCreativeKept;
+    if (v) { v.currentTime = kept.was.t; if (!kept.was.paused) v.play().catch(function () {}); }
+    """
+
+    /// Reads the video's frames at the checker's times and writes them as a
+    /// clip in the checker's folder.
+    @MainActor
+    static func record(web: PageView, frame: WKFrameInfo?, origin: CGPoint, name: String,
+                       progress: @escaping CreativeAnalysis.Progress) async throws -> URL {
+        guard let facts = try await web.callAsyncJavaScript(ready, arguments: [:], in: frame, contentWorld: Web.world) as? [String: Any] else {
+            throw Failure.gone
+        }
+        defer { Task { @MainActor in _ = try? await web.callAsyncJavaScript(restore, arguments: [:], in: frame, contentWorld: Web.world) } }
+        let duration = facts["duration"] as? Double ?? .nan
+        guard duration.isFinite, duration > 0 else { throw Failure.live }
+        let width = facts["w"] as? Double ?? 0, height = facts["h"] as? Double ?? 0
+        let cover = facts["cover"] as? Bool ?? false
+        let zoom = web.pageZoom * web.magnification
+        let times = VideoSampling.times(duration: duration)
+        var frames: [(time: Double, image: CGImage)] = []
+        var blank = 0
+        var size = CGSize.zero
+        for (index, time) in times.enumerated() {
+            try Task.checkCancellation()
+            progress(0.9 * Double(index) / Double(times.count), "Reading frame \(index + 1) of \(times.count) from the page")
+            guard let box = try await web.callAsyncJavaScript(seek, arguments: ["t": time], in: frame, contentWorld: Web.world) as? [String: Double] else {
+                throw Failure.gone
+            }
+            let inFrame = shown(box: CGRect(x: box["x"] ?? 0, y: box["y"] ?? 0, width: box["w"] ?? 0, height: box["h"] ?? 0),
+                                width: width, height: height, cover: cover)
+            let rect = CGRect(x: origin.x + inFrame.minX * zoom, y: origin.y + inFrame.minY * zoom,
+                              width: inFrame.width * zoom, height: inFrame.height * zoom)
+            let seen = rect.intersection(web.bounds)
+            guard rect.width >= 40, rect.height >= 40, seen.width * seen.height >= 0.9 * rect.width * rect.height else { throw Failure.unseen }
+            if size == .zero { size = StreamedVideo.size(width: width, height: height, fallback: CGSize(width: rect.width * 2, height: rect.height * 2)) }
+            let config = WKSnapshotConfiguration()
+            config.rect = seen
+            config.afterScreenUpdates = true
+            let image: NSImage? = await withCheckedContinuation { done in
+                web.takeSnapshot(with: config) { image, _ in done.resume(returning: image) }
+            }
+            guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+            if isBlank(CreativeAnalysis.thumb(cg)) { blank += 1 }
+            frames.append((time, cg))
+        }
+        guard !frames.isEmpty else { throw Failure.unseen }
+        if blank == frames.count { throw Failure.protected }
+        progress(0.95, "Making a clip of the frames")
+        let place = CreativeChecker.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let file = place.appendingPathComponent(name)
+        try await FrameMovie.write(frames, size: size, duration: duration, to: file)
+        return file
+    }
+}
+
+extension Browser {
+    /// "✦ Check as Ad Creative" on a video that streams: its frames read
+    /// from the page, then checked like a file. No sound comes with them.
+    func checkStreamed(in tab: Tab, frame: WKFrameInfo, origin: CGPoint) {
+        guard let web = tab.built else { return }
+        CreativeChecker.show(for: self)
+        let host = tab.address?.host()?.replacingOccurrences(of: "www.", with: "") ?? "page"
+        CreativeModel.shared.record { progress in
+            try await StreamedVideo.record(web: web, frame: frame, origin: origin, name: "Video from \(host).mp4", progress: progress)
+        }
     }
 }

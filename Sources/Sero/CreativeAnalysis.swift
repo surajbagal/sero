@@ -417,3 +417,43 @@ enum AudioMeter {
         return AudioLevels(meanDB: mean, peakDB: db(Double(peak)), clipped: Double(clipped) / Double(samples.count), windows: windows)
     }
 }
+
+/// Frames, each held until the next, as an H.264 clip: a streamed video
+/// read from its page, to check like any file.
+enum FrameMovie {
+    static func write(_ frames: [(time: Double, image: CGImage)], size: CGSize, duration: Double, to url: URL) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height)])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+            kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height)])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CreativeAnalysis.Failure.unreadable }
+        writer.startSession(atSourceTime: .zero)
+        var last = -1.0
+        for frame in frames.sorted(by: { $0.time < $1.time }) where frame.time > last + 0.001 {
+            try Task.checkCancellation()
+            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 5_000_000) }
+            var buffer: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool,
+                  CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let pixels = buffer else { continue }
+            CVPixelBufferLockBaseAddress(pixels, [])
+            if let context = CGContext(data: CVPixelBufferGetBaseAddress(pixels), width: Int(size.width), height: Int(size.height),
+                                       bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixels),
+                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) {
+                context.interpolationQuality = .high
+                context.draw(frame.image, in: CGRect(origin: .zero, size: size))
+            }
+            CVPixelBufferUnlockBaseAddress(pixels, [])
+            adaptor.append(pixels, withPresentationTime: CMTime(seconds: max(0, frame.time), preferredTimescale: 600))
+            last = frame.time
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(seconds: max(duration, last + 0.1), preferredTimescale: 600))
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CreativeAnalysis.Failure.unreadable }
+    }
+}

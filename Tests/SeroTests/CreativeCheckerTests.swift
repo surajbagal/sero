@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import WebKit
 import XCTest
 @testable import Sero
 
@@ -225,6 +226,11 @@ final class CreativeCheckerTests: XCTestCase {
         let frames = [FrameFacts(time: 0, found: [], thumb: [0, 0, 0, 0]), FrameFacts(time: 0.5, found: [], thumb: [0, 0, 0.05, 0]),
                       FrameFacts(time: 1.4, found: [], thumb: [1, 1, 1, 1])]
         XCTAssertEqual(VideoSampling.sceneChanges(frames), [1.4])
+        // A cut in the same room (a real Short's: 0.085 on average) counts;
+        // a still shot's grain (0.02) doesn't.
+        let room = [FrameFacts(time: 0, found: [], thumb: [0.5, 0.5]), FrameFacts(time: 0.5, found: [], thumb: [0.585, 0.415]),
+                    FrameFacts(time: 1, found: [], thumb: [0.6, 0.43])]
+        XCTAssertEqual(VideoSampling.sceneChanges(room), [0.5])
     }
 
     func testABCDSoundOffHookCaptionsBrandAndCTA() {
@@ -351,6 +357,97 @@ final class CreativeCheckerTests: XCTestCase {
         XCTAssertEqual(report.timeline.text.first?.start ?? 0, 1, accuracy: 0.01, "\(report.timeline.text)")
         XCTAssertFalse(report.timeline.hidden.isEmpty, "BOOK NOW sits under the Reels caption")
         XCTAssertEqual(report.cards.first { $0.letter == "D" }?.checks.first?.level, .good)
+    }
+
+    func testStreamedVideoGeometryAndWhatCountsAsAFile() {
+        XCTAssertTrue(StreamedVideo.isFile(URL(string: "https://cdn.example.com/ad.mp4")!))
+        XCTAssertFalse(StreamedVideo.isFile(URL(string: "blob:https://www.youtube.com/0b1c")!))
+        XCTAssertFalse(StreamedVideo.isFile(URL(string: "https://example.com/live/index.m3u8")!))
+        // A 9:16 video in a 16:9 box: letterboxed in the middle.
+        let shown = StreamedVideo.shown(box: CGRect(x: 0, y: 0, width: 1600, height: 900), width: 1080, height: 1920, cover: false)
+        XCTAssertEqual(shown.width, 506.25, accuracy: 0.01)
+        XCTAssertEqual(shown.height, 900, accuracy: 0.01)
+        XCTAssertEqual(shown.midX, 800, accuracy: 0.01)
+        XCTAssertEqual(StreamedVideo.shown(box: CGRect(x: 5, y: 5, width: 100, height: 100), width: 1080, height: 1920, cover: true),
+                       CGRect(x: 5, y: 5, width: 100, height: 100))
+        XCTAssertEqual(StreamedVideo.size(width: 2160, height: 3840, fallback: .zero), CGSize(width: 1080, height: 1920))
+        XCTAssertEqual(StreamedVideo.size(width: 0, height: 0, fallback: CGSize(width: 601, height: 1067)), CGSize(width: 602, height: 1068))
+        XCTAssertTrue(StreamedVideo.isBlank([0.01, 0.02, 0.0]))
+        XCTAssertFalse(StreamedVideo.isBlank([0.01, 0.5]))
+    }
+
+    func testFramesReadFromAPageBecomeAClipThatChecksLikeAFile() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-page.mp4")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let size = CGSize(width: 540, height: 960)
+        let blank = picture(lines: [], size: CGSize(width: 270, height: 480))
+        let worded = picture(lines: [("BOOK NOW", 380, 36)], size: CGSize(width: 270, height: 480))
+        // Frames at uneven times, smaller than the clip, as a page gives them.
+        try await FrameMovie.write([(0, blank), (0.5, blank), (1.0, worded), (1.5, worded)], size: size, duration: 2, to: url)
+        CreativeAnalysis.hearing = false
+        defer { CreativeAnalysis.hearing = true }
+        let facts = try await CreativeAnalysis.video(url) { _, _ in }
+        let video = try XCTUnwrap(facts.video)
+        XCTAssertEqual(facts.file.width, 540)
+        XCTAssertEqual(facts.file.height, 960)
+        XCTAssertEqual(video.duration, 2, accuracy: 0.1)
+        let report = VideoReport.build(video, file: facts.file, placement: reels, brand: "", chosen: [reels])
+        XCTAssertEqual(report.timeline.text.first?.start ?? 0, 1, accuracy: 0.26, "\(report.timeline.text)")
+    }
+
+    @MainActor
+    func testAStreamedVideoOnAPageIsReadFrameByFrame() async throws {
+        TestWorld.enter()
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = folder.appendingPathComponent("ad.mp4")
+        let size = CGSize(width: 360, height: 640)
+        let blank = picture(lines: [], size: size)
+        let worded = picture(lines: [("BOOK NOW", 300, 44)], size: size)
+        try await writeVideo(to: clip, size: size, frames: [blank, blank, worded, worded], fps: 2)
+        // Played from a blob, as a streaming site's video is: no file to fetch.
+        let page = folder.appendingPathComponent("page.html")
+        try """
+        <html><body style="margin:0;background:#000"><video muted playsinline style="width:270px;height:480px"></video>
+        <div style="position:absolute;left:0;top:400px;width:270px;height:80px;background:red">a page's own layer</div>
+        <script>
+        var bytes = Uint8Array.from(atob('\(try Data(contentsOf: clip).base64EncodedString())'), c => c.charCodeAt(0));
+        var v = document.querySelector('video'); v.preload = 'auto';
+        v.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' })); v.load();
+        </script>
+        </body></html>
+        """.write(to: page, atomically: true, encoding: .utf8)
+        let web = PageView(frame: NSRect(x: 0, y: 0, width: 600, height: 600), configuration: WKWebViewConfiguration())
+        let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: 600, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = web
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        web.loadFileURL(page, allowingReadAccessTo: folder)
+        var ready = false
+        for _ in 0..<200 where !ready {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            ready = (try? await web.evaluateJavaScript("var v = document.querySelector('video'); v && v.readyState >= 2 && v.src.startsWith('blob:')", in: nil, contentWorld: Web.world)) as? Bool == true
+        }
+        let state = try? await web.evaluateJavaScript("var v = document.querySelector('video'); [v.src.slice(0, 5), v.readyState, v.networkState, v.error && v.error.code].join(' ')", in: nil, contentWorld: .page)
+        XCTAssertTrue(ready, "the blob video never loaded: \(String(describing: state))")
+        _ = try await web.evaluateJavaScript("window.__seroCreativeVideo = document.querySelector('video'); true", in: nil, contentWorld: Web.world)
+        let made = try await StreamedVideo.record(web: web, frame: nil, origin: .zero, name: "page.mp4") { _, _ in }
+        CreativeAnalysis.hearing = false
+        defer { CreativeAnalysis.hearing = true }
+        let facts = try await CreativeAnalysis.video(made) { _, _ in }
+        let video = try XCTUnwrap(facts.video)
+        XCTAssertEqual(facts.file.width, 360)
+        XCTAssertEqual(facts.file.height, 640)
+        XCTAssertEqual(video.duration, 2, accuracy: 0.1)
+        let words = video.samples.filter { $0.time >= 1.1 }.flatMap(\.found).map(\.text).joined(separator: " ")
+        XCTAssertTrue(words.uppercased().contains("BOOK"), "frames after 1 s: \(words)")
+        XCTAssertFalse(video.samples.filter { $0.time < 0.9 }.flatMap(\.found).contains { $0.text.uppercased().contains("BOOK") })
+        XCTAssertFalse(words.contains("layer"), "the page's own layer was read: \(words)")
+        // The page as it was: its layer back.
+        let back = try await web.evaluateJavaScript("document.querySelector('div').style.visibility", in: nil, contentWorld: Web.world) as? String
+        XCTAssertEqual(back ?? "", "")
     }
 
     private func writeVideo(to url: URL, size: CGSize, frames: [CGImage], fps: Int32) async throws {

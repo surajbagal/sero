@@ -54,6 +54,15 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         // A right-click of yours only: a page can dispatch one itself, and
         // would open this menu whenever it liked — under your next click.
         if (!e.isTrusted) return;
+        // A video under the right-click, even under a page's own layer over
+        // it (Instagram, Facebook): kept here, in Sero's world, for Check as
+        // Ad Creative to read its frames if you choose it, and told.
+        var video = videoAt(e);
+        if (video) {
+          window.__seroCreativeVideo = video;
+          var told = window.webkit && webkit.messageHandlers && webkit.messageHandlers.seroImages;
+          if (told) told.postMessage({ video: true, src: video.currentSrc || video.src || '', x: e.clientX, y: e.clientY });
+        }
         var said = decide(e);
         if (!said) return;
         // WebKit's own menu only steps aside when there is a way to ask for
@@ -80,6 +89,12 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
           }, { once: true });
         }
       }, true);
+      function videoAt(e) {
+        for (var n = e.target; n; n = n.parentElement) if (n.tagName === 'VIDEO') return n;
+        var under = document.elementsFromPoint ? document.elementsFromPoint(e.clientX, e.clientY) : [];
+        for (var i = 0; i < under.length; i++) if (under[i].tagName === 'VIDEO') return under[i];
+        return null;
+      }
       // As the middle button finds a link (MiddleRelay): on the path, so one
       // in a shadow root counts, and an <area> or an SVG <a> too.
       function linked(e) {
@@ -102,6 +117,17 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        // A video under the right-click (see watch): its address, its frame,
+        // and where in that frame, for Check as Ad Creative.
+        if let body = message.body as? [String: Any], body["video"] as? Bool == true {
+            let url = (body["src"] as? String).flatMap(URL.init(string:))
+            let client = CGPoint(x: body["x"] as? Double ?? 0, y: body["y"] as? Double ?? 0)
+            let frame = message.frameInfo
+            MainActor.assumeIsolated { [weak self] in
+                self?.tab?.built?.keepVideo(url, frame: frame, client: client)
+            }
+            return
+        }
         // WebKit's own menu, coming up over a picture (see watch): the
         // picture it is to act on, or none, and whether it stays WebKit's.
         if let body = message.body as? [String: Any], body["kept"] as? Bool == true {

@@ -89,7 +89,7 @@ enum VideoSampling {
 
     /// Scene changes: where one frame's thumbnail differs from the last by
     /// more than `threshold` on average.
-    static func sceneChanges(_ frames: [FrameFacts], threshold: Swift.Float = 0.12) -> [Double] {
+    static func sceneChanges(_ frames: [FrameFacts], threshold: Swift.Float = 0.08) -> [Double] {
         guard frames.count > 1 else { return [] }
         var out: [Double] = []
         for i in 1..<frames.count {
@@ -289,5 +289,49 @@ struct VideoReport: Equatable, Sendable {
         let firstIssue = (marks.filter(\.bad).map(\.time) + cards.flatMap(\.checks).filter { $0.level == .bad }.compactMap(\.time)).min()
         return VideoReport(timeline: Timeline(duration: duration, voice: voiceLane, text: textLane, hidden: hiddenLane, marks: marks.sorted { $0.time < $1.time }),
                            cards: cards, firstIssue: firstIssue)
+    }
+}
+
+// MARK: - a streamed video
+
+/// A video on a page that streams in pieces (YouTube, Instagram, Facebook,
+/// LinkedIn): no file to fetch, so its frames are read from the page, on
+/// your click, into a clip (CreativeChecker.swift). This is the logic.
+enum StreamedVideo {
+    struct Failure: Error, Equatable {
+        let message: String
+        static let gone = Failure(message: "The video isn't on the page any more. Right-click it again.")
+        static let live = Failure(message: "This is a live stream: there's no whole video to check.")
+        static let unseen = Failure(message: "Keep the whole video in view while Sero reads it, then try again.")
+        static let protected = Failure(message: "This video is protected, so its frames can't be read. Download it from your ad account and drop the file here.")
+    }
+
+    /// An address the tab can fetch as one file; anything else streams.
+    static func isFile(_ url: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return !["m3u8", "mpd"].contains(url.pathExtension.lowercased())
+    }
+
+    /// Where the picture sits in the video's box: letterboxed, unless the
+    /// page has it cover the box.
+    static func shown(box: CGRect, width: Double, height: Double, cover: Bool) -> CGRect {
+        guard width > 0, height > 0, box.width > 0, box.height > 0, !cover else { return box }
+        let scale = min(box.width / width, box.height / height)
+        let size = CGSize(width: width * scale, height: height * scale)
+        return CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The clip's size: the video's own, at most 1920 on the long side, even.
+    static func size(width: Double, height: Double, fallback: CGSize) -> CGSize {
+        var w = width > 0 ? width : fallback.width, h = height > 0 ? height : fallback.height
+        let scale = min(1, 1_920 / max(w, h))
+        w = (w * scale / 2).rounded() * 2
+        h = (h * scale / 2).rounded() * 2
+        return CGSize(width: max(2, w), height: max(2, h))
+    }
+
+    /// Whether a frame is all but black: a protected video reads as one.
+    static func isBlank(_ thumb: [Swift.Float]) -> Bool {
+        !thumb.isEmpty && (thumb.max() ?? 0) < 0.06
     }
 }

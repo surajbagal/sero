@@ -6974,10 +6974,10 @@ final class Bench {
     }
 
     private func benchCreative(_ request: [String: Any], browser: Browser, _ answer: @escaping ([String: Any]) -> Void) {
-        guard let path = request["path"] as? String, FileManager.default.fileExists(atPath: path) else {
-            answer(["error": "creative PATH [PLACEMENT] [--show]"]); return
+        let tab = request["path"] == nil ? find(request, in: browser) : nil
+        guard tab != nil || (request["path"] as? String).map({ FileManager.default.fileExists(atPath: $0) }) == true else {
+            answer(["error": "creative PATH [PLACEMENT] [--show] | creative --tab ID"]); return
         }
-        let url = URL(fileURLWithPath: path)
         let model = CreativeModel.shared
         if let id = (request["placement"] as? String).flatMap(AdPlacement.ID.init(rawValue:)) { model.placementID = id }
         if request["show"] as? Bool == true {
@@ -6989,7 +6989,14 @@ final class Bench {
         if let primary = request["primary"] as? String { model.adText.primary = primary }
         let started = Date()
         CreativeAnalysis.hearing = request["nospeech"] as? Bool != true
-        model.open(url)
+        if let tab, let web = tab.built {
+            // The streamed-video path of Check as Ad Creative, in the main frame.
+            model.record { progress in
+                try await StreamedVideo.record(web: web, frame: nil, origin: .zero, name: "Video from \(tab.address?.host() ?? "page").mp4", progress: progress)
+            }
+        } else if let path = request["path"] as? String {
+            model.open(URL(fileURLWithPath: path))
+        }
         Task { @MainActor in
             while model.working { try? await Task.sleep(nanoseconds: 100_000_000) }
             while model.fixes.working { try? await Task.sleep(nanoseconds: 100_000_000) }

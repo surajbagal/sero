@@ -18,8 +18,13 @@ New:
 - Window › Creative Checker… (⌥⇧⌘A): drop, paste (⌘V) or open an image or a
   video. Right-click a picture or a video on any page › ✦ Check as Ad
   Creative fetches it through that tab's own data store, signed in as the tab
-  is (a video's address comes from WebKit's own Copy Video Address). The
-  window shows the space it is checking in, and keeps a brand name per space.
+  is. The item finds the video under the click itself, even under a page's
+  own layer. A video that streams in pieces (YouTube, Instagram, Facebook,
+  LinkedIn) has no file to fetch: its frames are read from the page at the
+  checker's times, with the page's own buttons over it set aside, into a clip
+  that is checked like a file; its sound isn't, and the report says so. The
+  page is put back as it was. The window shows the space it is checking in,
+  and keeps a brand name per space.
 - Placements, every rule in one file (CreativeSpecs.swift, with its sources):
   Meta Feed 1:1 and 4:5, Meta Stories, Meta Reels, YouTube Shorts, LinkedIn
   image and video, Google Display. Chips with a pass/fail dot, remembered.

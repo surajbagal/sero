@@ -7854,6 +7854,7 @@ final class Browser: NSObject, ObservableObject {
         tab.onImageMenu = { [weak self] tab, url in self?.showImageMenu(for: tab, at: url) }
         tab.onPictureItems = { [weak self] tab, url in self?.pictureItems(for: tab, at: url) ?? [] }
         tab.onCreativeItem = { [weak self] tab, url, video in self?.checkCreative(at: url, in: tab, video: video) }
+        tab.onStreamedCreative = { [weak self] tab, frame, origin in self?.checkStreamed(in: tab, frame: frame, origin: origin) }
         tab.onImageItem = { [weak self] tab, url, copy in
             guard let self, let web = tab.built else { return }
             if copy { copyImage(at: url, in: tab) } else { downloadImage(at: url, from: web) }

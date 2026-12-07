@@ -226,7 +226,7 @@ struct CreativeView: View {
             PlacementChips(model: model)
             Rectangle().fill(Palette.hairline).frame(height: 1)
             Group {
-                if model.url == nil {
+                if model.url == nil && !model.working && model.failure == nil {
                     DropZone(model: model, targeted: targeted)
                 } else if model.working {
                     Working(model: model)

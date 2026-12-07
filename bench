@@ -92,6 +92,7 @@
                                        until the page is loading
     ./bench visible ID                 switched off: it made a window (off screen), and no verb makes one for now
     ./bench creative PATH [PLACEMENT] [--show|--png P] [--headline T] [--primary T]
+    ./bench creative --tab ID [PLACEMENT]  a streamed video in a bench tab, read from the page
                                        Sero 1.4's Creative Checker on a file → its report (PLACEMENT: metaReels, metaStories, …)
     ./bench intelligence state | digest ID | titles ID | descriptions ID | overview ID | faq ID | write ID FORMAT TONE |
                        summary ID | ask ID TEXT | groups [apply] | tidy ID
@@ -640,8 +641,10 @@ def main(argv):
     elif verb == "creative":
         usage = "usage: bench creative PATH [PLACEMENT] [--show | --png PATH] [--headline TEXT] [--primary TEXT]"
         if not args: sys.exit(usage)
-        request["path"] = os.path.abspath(args[0])
-        rest = args[1:]
+        # --tab ID: the video the bench last pointed at in that tab (eval
+        # "window.__seroCreativeVideo = …" search), read from the page.
+        if args[0] == "--tab" and len(args) > 1: request["id"] = args[1]; rest = args[2:]
+        else: request["path"] = os.path.abspath(args[0]); rest = args[1:]
         while rest:
             if rest[0] == "--show": request["show"] = True; rest = rest[1:]
             elif rest[0] == "--nospeech": request["nospeech"] = True; rest = rest[1:]
