@@ -91,6 +91,8 @@
                                        each timed until the window has caught up; go: then Return, timed
                                        until the page is loading
     ./bench visible ID                 switched off: it made a window (off screen), and no verb makes one for now
+    ./bench creative PATH [PLACEMENT] [--show|--png P] [--headline T] [--primary T]
+                                       Sero 1.4's Creative Checker on a file → its report (PLACEMENT: metaReels, metaStories, …)
     ./bench intelligence state | digest ID | titles ID | descriptions ID | overview ID | faq ID | write ID FORMAT TONE |
                        summary ID | ask ID TEXT | groups [apply] | tidy ID
                                        Sero 1.3's Apple Intelligence features on a tab, with the real model → what each shows
@@ -635,6 +637,18 @@ def main(argv):
         elif args[0] == "picture" and len(args) == 2: request["path"] = args[1]
         elif args[0] == "check" and len(args) == 2: request["text"] = args[1]
         else: sys.exit(usage)
+    elif verb == "creative":
+        usage = "usage: bench creative PATH [PLACEMENT] [--show | --png PATH] [--headline TEXT] [--primary TEXT]"
+        if not args: sys.exit(usage)
+        request["path"] = os.path.abspath(args[0])
+        rest = args[1:]
+        while rest:
+            if rest[0] == "--show": request["show"] = True; rest = rest[1:]
+            elif rest[0] == "--nospeech": request["nospeech"] = True; rest = rest[1:]
+            elif rest[0] == "--png" and len(rest) > 1: request["show"] = True; request["png"] = os.path.abspath(rest[1]); rest = rest[2:]
+            elif rest[0] in ("--headline", "--primary") and len(rest) > 1: request[rest[0][2:]] = rest[1]; rest = rest[2:]
+            elif not rest[0].startswith("--"): request["placement"] = rest[0]; rest = rest[1:]
+            else: sys.exit(usage)
     elif verb == "intelligence":
         usage = "usage: bench intelligence state | digest ID | titles ID | descriptions ID | overview ID | faq ID | write ID FORMAT TONE | summary ID | ask ID TEXT | groups [apply] | tidy ID"
         if not args: args = ["state"]

@@ -6,6 +6,56 @@ write themselves.
 
 ## Unreleased
 
+## 1.4.0 — 7 December 2026
+
+The Creative Checker: check an ad before you spend money on it. Everything
+runs on this Mac with Apple's own frameworks (Vision, AVFoundation, Speech,
+Core Image and, where it is on, Apple Intelligence): no uploads, no network
+calls, no new dependencies, and no script of the checker's in any page.
+
+New:
+
+- Window › Creative Checker… (⌥⇧⌘A): drop, paste (⌘V) or open an image or a
+  video. Right-click a picture or a video on any page › ✦ Check as Ad
+  Creative fetches it through that tab's own data store, signed in as the tab
+  is (a video's address comes from WebKit's own Copy Video Address). The
+  window shows the space it is checking in, and keeps a brand name per space.
+- Placements, every rule in one file (CreativeSpecs.swift, with its sources):
+  Meta Feed 1:1 and 4:5, Meta Stories, Meta Reels, YouTube Shorts, LinkedIn
+  image and video, Google Display. Chips with a pass/fail dot, remembered.
+  Fits this placement: size, aspect, file type and size, video length, and
+  suggested crops centred on where attention is.
+- Safe zones: Reels (14 % top, 35 % bottom, 6 % sides, the buttons column),
+  Stories (14 % top and bottom) and Shorts (288/672 px top/bottom, 48/192 px
+  sides) in red, with Sero's own neutral drawing of the app. Vision reads the
+  text (Hindi where this macOS can), finds faces and a logo, and outlines
+  what sits under the app.
+- Attention: a heatmap from Apple's attention saliency and the share on the
+  product, headline, price and logo, labelled a prediction, not eye-tracking.
+  Feed: the ad between neutral posts in light and dark mode, flagging an edge
+  that melts into the feed. Glance: a one-second flash at phone size, then
+  which text was readable.
+- Readable on a phone: text coverage, the smallest text in points at phone
+  size, and text contrast (WCAG ratio).
+- Rejection risk: personal attributes, guaranteed results, before/after,
+  sensational health claims and offers without T&C, plus India packs (Drugs
+  and Magic Remedies Act wording, RERA number, the market-risk disclaimer,
+  T&C on offers); a category Sero suggests; headline and primary text
+  lengths per placement; a Policy ring; safer wording by Apple Intelligence.
+  "A risk warning, not a guarantee."
+- Video: frames sampled densely through the first three seconds and by
+  length after, scene changes, and a timeline of Voice (on-device speech),
+  Text on screen and Hidden by the app's UI, with marks to jump to. ABCD
+  cards: sound-off hook, first frame, first scene change; brand in the first
+  5 s; captions for the speech, audio level and clipping; a call to action
+  near the end; length per placement. Long videos show progress and can be
+  cancelled.
+- Ready, Attention and Policy rings; Fix these first (Apple Intelligence, or
+  Sero's own top three); Copy report; Save preview PNG with the overlay; Jump
+  to the first issue and Save frames for a video.
+- Settings › Browsing › Pages › Check as Ad Creative shows or hides the
+  right-click item. `./bench creative PATH` runs a file through the checker.
+
 ## 1.3.0 — 2 December 2026
 
 Apple Intelligence, on this Mac. Everything it writes carries a ✦ badge and

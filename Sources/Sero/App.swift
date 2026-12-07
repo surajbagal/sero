@@ -557,6 +557,12 @@ struct SeroApp: App {
 /// value, because a scene's commands take at most ten.
 private struct QuitAndHelp: Commands {
     var body: some Commands {
+        // Sero 1.4: the Creative Checker, a window of its own (CreativeChecker.swift).
+        CommandGroup(before: .windowList) {
+            Button("Creative Checker…") { CreativeChecker.show(for: Browsers.frontBrowser) }
+                .shortcut("view.creative")
+            Divider()
+        }
         CommandGroup(replacing: .appTermination) {
             Button("Quit Sero") {
                 if Links.shouldQuit() { NSApp.terminate(nil) }

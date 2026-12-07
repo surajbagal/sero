@@ -252,6 +252,11 @@ extension Browser {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
         })
+        // Sero 1.4: the picture in the Creative Checker.
+        if prefs.creativeMenu, let web = webView as? PageView {
+            menu.addItem(.separator())
+            menu.addItem(web.creativeItem(url: url, video: false))
+        }
         let items = menu.items
         menu.removeAllItems()
         return items

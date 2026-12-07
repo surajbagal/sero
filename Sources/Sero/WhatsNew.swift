@@ -232,9 +232,15 @@ enum WhatsNew {
                shown: { _ in Intelligence.available }),
         Toggle(title: "Tidy tab titles", detail: "Long page titles shortened to what the page is about, by Apple Intelligence on this Mac.",
                since: "1.3.0", get: { $0.tidiesTitles }, set: { $0.tidiesTitles = $1 }, shown: { _ in Intelligence.available }),
+        // 1.4.0: the Creative Checker has its own window (Window › Creative
+        // Checker…); its right-click item is on unless turned off, and here
+        // so it is met.
+        Toggle(title: "✦ Check as Ad Creative", detail: "Right-click a picture or video on any page, or drop a file on Window › Creative Checker…: safe zones, readability, attention, rejection risk and a video scorecard, on this Mac.",
+               since: "1.4.0", get: { $0.creativeMenu }, set: { $0.creativeMenu = $1 }),
     ]
 
     static let releases: [Release] = [
+        Release(version: "1.4.0"),
         Release(version: "1.3.0"),
         Release(version: "1.2.0"),
         Release(version: "1.0.0"),
@@ -303,6 +309,22 @@ enum WhatsNew {
 
     /// Newest first.
     static let notes: [Notes] = [
+        Notes(
+            version: "1.4.0", date: "7 December 2026",
+            headline: "The Creative Checker: check an ad before you spend money on it. Everything runs on this Mac; client creatives are never uploaded.",
+            new: [
+                "Window › Creative Checker… (⌥⇧⌘A): drop, paste or open an image or a video, or right-click one on any page › ✦ Check as Ad Creative. A page's picture or video is fetched by its own tab, signed in as it is, so Drive and private pages work. The window shows the space it checks in.",
+                "Placements: Meta Feed 1:1 and 4:5, Stories and Reels, YouTube Shorts, LinkedIn image and video, and Google Display, each chip with a pass or fail dot. Size, aspect, file type and size, video length, and suggested crops for the ones it doesn't fit.",
+                "Safe zones: where Reels, Stories and Shorts put their buttons and caption, in red, with Sero's own neutral drawing of the app; text (Hindi too where macOS reads it), faces and the logo under them are outlined.",
+                "Attention: Apple's on-device saliency as a heatmap, and the share of attention on the product, headline, price and logo. A prediction, not eye-tracking. Feed: the ad between sample posts in light and dark mode, flagging an edge that melts into the feed. Glance: the ad flashes for a second at phone size, then what was readable.",
+                "Readable on a phone: text coverage, the smallest text in points at phone size, and contrast. Fix these first: the top three, written by Apple Intelligence where it is on.",
+                "Rejection risk: the creative's words and the pasted ad text checked for common Meta and Google rejection patterns (personal attributes, guarantees, before and after, cure claims, offers without T&C), with India's rules for health, real estate (RERA), finance and offers, a category Sero suggests, a Policy score and safer wording. A risk warning, not a guarantee.",
+                "Video: a timeline of voice (on-device speech), text on screen and text hidden by the app, with marks to jump to; and Google's ABCD scorecard: the sound-off hook, first frame, first scene change, brand in the first five seconds, captions for the speech, audio level and clipping, and a call to action at the end.",
+                "Ready, Attention and Policy score rings, Copy report for a designer or client, Save preview PNG with the overlay, and Save frames for a video. Settings › Browsing › Pages › Check as Ad Creative hides the right-click item.",
+            ],
+            better: [],
+            fixed: []
+        ),
         Notes(
             version: "1.3.0", date: "2 December 2026",
             headline: "Apple Intelligence, on this Mac: it writes, summarises, answers and sorts tabs. Free, private, offline.",

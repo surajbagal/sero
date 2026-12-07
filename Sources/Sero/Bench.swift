@@ -348,7 +348,8 @@ final class Bench {
             given(reply)
         }
         let patience = (request["do"] as? String) == "wait" ? (request["seconds"] as? Double ?? 30) + 5 :
-            (request["do"] as? String) == "import-file" ? (request["timeout"] as? Double ?? 120) : 25
+            (request["do"] as? String) == "import-file" ? (request["timeout"] as? Double ?? 120) :
+            (request["do"] as? String) == "creative" ? 600 : 25
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { answer(["error": "no answer within \(Int(patience)) s"]) }
         // --window N: the Nth window's browser, oldest first; the first
         // window's otherwise.
@@ -3415,6 +3416,11 @@ final class Bench {
             // reached a screen during test runs; what needs a page to be
             // seen is checked on a release candidate instead.
             answer(["error": "visible is switched off: it made a window, and no bench verb makes one for now — check this on a release candidate"])
+
+        case "creative":
+            // Sero 1.4's Creative Checker on a file on this Mac, with the
+            // real Vision, AVFoundation and Speech: the report it would show.
+            benchCreative(request, browser: browser, answer)
 
         case "intelligence":
             // Sero 1.3's Apple Intelligence features on a bench tab, with the
@@ -6965,6 +6971,61 @@ final class Bench {
     /// window's, which is in no row.
     private func page(_ request: [String: Any], in browser: Browser) -> Tab? {
         request["little"] as? Bool == true ? LittleWindow.all.last?.tab : find(request, in: browser)
+    }
+
+    private func benchCreative(_ request: [String: Any], browser: Browser, _ answer: @escaping ([String: Any]) -> Void) {
+        guard let path = request["path"] as? String, FileManager.default.fileExists(atPath: path) else {
+            answer(["error": "creative PATH [PLACEMENT] [--show]"]); return
+        }
+        let url = URL(fileURLWithPath: path)
+        let model = CreativeModel.shared
+        if let id = (request["placement"] as? String).flatMap(AdPlacement.ID.init(rawValue:)) { model.placementID = id }
+        if request["show"] as? Bool == true {
+            CreativeChecker.benchWindow = true
+            CreativeChecker.show(for: browser)
+        }
+        model.inSpace(of: browser)
+        if let headline = request["headline"] as? String { model.adText.headline = headline }
+        if let primary = request["primary"] as? String { model.adText.primary = primary }
+        let started = Date()
+        CreativeAnalysis.hearing = request["nospeech"] as? Bool != true
+        model.open(url)
+        Task { @MainActor in
+            while model.working { try? await Task.sleep(nanoseconds: 100_000_000) }
+            while model.fixes.working { try? await Task.sleep(nanoseconds: 100_000_000) }
+            CreativeAnalysis.hearing = true
+            var result: [String: Any] = ["seconds": (Date().timeIntervalSince(started) * 10).rounded() / 10]
+            if let failure = model.failure { result["error"] = failure }
+            if let facts = model.facts {
+                result["languages"] = facts.languages
+                result["items"] = facts.found.map { "\($0.kind.rawValue) \(String(format: "%.2f,%.2f %.2fx%.2f", $0.rect.x, $0.rect.y, $0.rect.w, $0.rect.h)) \($0.text)" + ($0.contrast.map { String(format: " (contrast %.1f)", $0) } ?? "") }
+                if let video = facts.video {
+                    result["frames"] = video.samples.count
+                    result["scenes"] = video.sceneChanges
+                    result["speech"] = video.speech.map { "\(String(format: "%.1f", $0.start)) \($0.text)" }.joined(separator: " ")
+                    if let note = video.speechNote { result["speechNote"] = note }
+                }
+            }
+            result["passes"] = model.chosen.map { "\($0.rawValue): \(model.passes($0) == true ? "pass" : "fail")" }
+            if let fixes = model.fixes.value { result["aiFixes"] = fixes }
+            if let failure = model.fixes.failure { result["aiError"] = failure + " · " + CreativeAI.lastError }
+            result["report"] = model.reportText()
+            // --show PATH: the window as drawn, and the preview with its overlay.
+            if let png = request["png"] as? String {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if let view = CreativeChecker.shownView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png))
+                    result["window"] = png
+                }
+                if let preview = model.renderPreview() {
+                    let path = (png as NSString).deletingPathExtension + "-preview.png"
+                    try? preview.write(to: URL(fileURLWithPath: path))
+                    result["preview"] = path
+                }
+            }
+            answer(result)
+        }
     }
 
     private func benchIntelligence(_ request: [String: Any], browser: Browser, _ answer: @escaping ([String: Any]) -> Void) {

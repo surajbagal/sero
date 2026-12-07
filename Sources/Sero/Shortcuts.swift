@@ -256,6 +256,7 @@ struct Command: Identifiable {
         // the menus read as a different character on many keyboards.
         Command("view.capture", "Capture…", .view, nil) { $0.toggleSnap() },
         Command("view.marketing", "Marketing…", .view, KeyCombo("m", shift: true, option: true)) { MarketingPanel.toggle(for: $0) },
+        Command("view.creative", "Creative Checker…", .view, KeyCombo("a", shift: true, option: true)) { CreativeChecker.show(for: $0) },
         Command("view.hide", "Hide Elements…", .view, KeyCombo("h", shift: true)) { $0.toggleHiding() },
         Command("view.hidden", "Hidden on This Site…", .view, KeyCombo("u", shift: true)) { $0.reviewing.toggle() },
         Command("view.style", "Edit Site Style…", .view, nil) { $0.editSiteStyle() },

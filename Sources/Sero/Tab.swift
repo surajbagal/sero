@@ -770,6 +770,8 @@ final class Tab: ObservableObject, Identifiable {
     /// The picture menu's items, in place of WebKit's menu over a picture
     /// that is no link (PictureMenu).
     var onPictureItems: ((Tab, URL) -> [NSMenuItem])?
+    /// Check as Ad Creative on a picture or video (CreativeChecker.swift).
+    var onCreativeItem: ((Tab, URL, Bool) -> Void)?
     /// Where the last image right-clicked came from (see ImageMenu.swift).
     var imageFrame: WKFrameInfo? { images.frame }
     var searchName: (() -> String?)?
@@ -1143,6 +1145,10 @@ final class Tab: ObservableObject, Identifiable {
         web.pictureItems = { [weak self] url in
             guard let self else { return [] }
             return self.onPictureItems?(self, url) ?? []
+        }
+        web.onCreative = { [weak self] url, video in
+            guard let self else { return }
+            self.onCreativeItem?(self, url, video)
         }
         web.onSearch = { [weak self] text in
             guard let self else { return }
@@ -2483,6 +2489,7 @@ final class Tab: ObservableObject, Identifiable {
         web.onTranslate = nil
         web.onImage = nil
         web.pictureItems = nil
+        web.onCreative = nil
         web.onSearch = nil
         web.stopLoading()
         // Every handler below is an empty closure rather than nil: some WebKit
@@ -2780,8 +2787,21 @@ final class PageView: WKWebView {
                 item.representedObject = kept.url
             })
             if replaced { return }
+            // Over a picture that is a link: Check as Ad Creative after Copy Image.
+            if let url = kept.url, Shared.prefs.creativeMenu,
+               let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyImage" }) {
+                menu.insertItem(creativeItem(url: url, video: false), at: index + 1)
+            }
         }
         picture = nil
+        // Over a video: Check as Ad Creative after WebKit's Copy Video
+        // Address, which tells it the address (no page script needed).
+        if Shared.prefs.creativeMenu,
+           let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyMediaLink" }) {
+            let copy = menu.items[index]
+            copyMedia = (copy.target, copy.action)
+            menu.insertItem(creativeItem(url: nil, video: true), at: index + 1)
+        }
         // WebKit's Open Link, first in the menu, does just what a click on
         // the link does, a new tab for a target=_blank link and a peek from
         // a pin included. In the top place it was what a hand used to
@@ -3008,6 +3028,32 @@ final class PageView: WKWebView {
         let count = NSPasteboard.general.changeCount
         NSApp.sendAction(action, to: copyLink.target, from: item)
         MarketingPanel.utmFromCopiedLink(since: count, browser: browser)
+    }
+
+    /// WebKit's Copy Video Address, for Check as Ad Creative to learn the video's address.
+    private var copyMedia: (target: AnyObject?, action: Selector?) = (nil, nil)
+    /// Check as Ad Creative: the picture or video in the Creative Checker
+    /// (CreativeChecker.swift), fetched through this page's own data store.
+    var onCreative: ((URL, Bool) -> Void)?
+
+    func creativeItem(url: URL?, video: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: "✦ Check as Ad Creative", action: #selector(checkCreative(_:)), keyEquivalent: "")
+        item.identifier = NSUserInterfaceItemIdentifier("SeroCheckAsAdCreative")
+        item.target = self
+        item.representedObject = url
+        item.tag = video ? 1 : 0
+        return item
+    }
+
+    @objc private func checkCreative(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL {
+            onCreative?(url, item.tag == 1)
+            return
+        }
+        guard let action = copyMedia.action else { return }
+        let count = NSPasteboard.general.changeCount
+        NSApp.sendAction(action, to: copyMedia.target, from: item)
+        CreativeChecker.fromCopiedLink(since: count) { [weak self] url in self?.onCreative?(url, true) }
     }
 
     @objc private func copyCleanPage(_ item: NSMenuItem) {

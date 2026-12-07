@@ -778,6 +778,12 @@ final class Preferences: ObservableObject {
         didSet { store.set(marketing, forKey: "marketing.tools") }
     }
 
+    /// Sero 1.4: "✦ Check as Ad Creative" in a picture's and a video's
+    /// right-click menu (CreativeChecker.swift). On unless turned off.
+    @Published var creativeMenu: Bool {
+        didSet { store.set(creativeMenu, forKey: "creative.menu") }
+    }
+
     /// Sero 1.3: the Apple Intelligence features (Intelligence.swift) turned
     /// off in Settings › Browsing › Apple Intelligence, by their ids. Each is
     /// on unless turned off, and only ever on a Mac that has Apple
@@ -1648,6 +1654,7 @@ final class Preferences: ObservableObject {
         // On for everyone who never touched it.
         capturesPages = store.object(forKey: "pages.capture") as? Bool ?? true
         marketing = store.bool(forKey: "marketing.tools")
+        creativeMenu = store.object(forKey: "creative.menu") as? Bool ?? true
         intelligenceOff = Set(store.stringArray(forKey: "intelligence.off") ?? [])
         tidiesTitles = store.bool(forKey: "tabs.tidy")
         copiesCapturesOnly = store.bool(forKey: "pages.capture.copyOnly")

@@ -359,6 +359,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <string>Websites you visit can ask to use your camera. Sero asks you the first time each site does and keeps your answer; Settings › Privacy forgets them.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Websites you visit can ask to use your microphone. Sero asks you the first time each site does and keeps your answer; Settings › Privacy forgets them.</string>
+  <!-- Sero 1.4: the Creative Checker hears a video ad's voice on this Mac
+       (on-device speech only), for its captions and sound-off checks. -->
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>The Creative Checker turns a video ad's voice into text on this Mac, to check its captions and its sound-off hook. Nothing is sent anywhere.</string>
   <!-- Location: the first key is the one macOS has always read; the second
        is the one CoreLocation's requestWhenInUseAuthorization documents.
        Same sentence in both. -->

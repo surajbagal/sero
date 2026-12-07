@@ -812,6 +812,7 @@ struct SettingsPanel: View {
         case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "pages.capture": Switch(on: $prefs.capturesPages)
         case "marketing.tools": Switch(on: $prefs.marketing)
+        case "creative.menu": Switch(on: $prefs.creativeMenu)
         case "intelligence.here":
             Always(text: Intelligence.status == .available ? "On this Mac"
                    : Intelligence.status == .downloading ? "Downloading" : "Off in System Settings")
