@@ -265,6 +265,16 @@ final class CreativeCheckerTests: XCTestCase {
         XCTAssertEqual(report.firstIssue, 0)
     }
 
+    func testACardOfNotesOnlyHasNoVerdictAndMarksNameWhatCoversTheText() {
+        let note = CCheck(id: "c.captions", title: "Sound isn't read", level: .info, chip: "Not checked")
+        XCTAssertEqual(ABCDCard(letter: "C", title: "Connect", checks: [note]).level, .info)
+        // Text under Reels' top row at 0:00 is named as under the top row.
+        let top = FrameFacts(time: 0, found: [text(1, "1st year of college", UnitRect(0.2, 0.05, 0.6, 0.05))], thumb: [])
+        let video = VideoFacts(duration: 2, samples: [top, FrameFacts(time: 1, found: [], thumb: [])], speechNote: "not checked")
+        let report = VideoReport.build(video, file: file(1080, 1920, type: "mp4", video: true, duration: 2), placement: reels, brand: "", chosen: [reels])
+        XCTAssertTrue(report.timeline.marks.contains { $0.label == "0:00 text under the top row" }, "\(report.timeline.marks)")
+    }
+
     func testAudioMeter() {
         let rate = 16_000.0
         let sine = (0..<16_000).map { Swift.Float(0.1 * sin(Double($0) * 2 * .pi * 440 / rate)) }

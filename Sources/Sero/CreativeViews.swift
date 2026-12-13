@@ -798,7 +798,7 @@ private struct Cards: View {
                 ForEach(video.cards) { card in
                     let level = card.level
                     CCard(title: "\(card.letter) · \(card.title)",
-                          accessory: AnyView(CChip(MarketingScore.label(level), level))) {
+                          accessory: AnyView(CChip(level == .info ? "Not checked" : MarketingScore.label(level), level))) {
                         CRows(checks: card.checks, jump: { model.jump(to: $0) })
                     }
                     .frame(maxHeight: .infinity, alignment: .top)

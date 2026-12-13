@@ -50,7 +50,10 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         return { src: src, linked: linked(e), keep: !!window.__seroImagesKeep };
       }
       Object.defineProperty(window, '__seroImagesDecide', { value: decide });
-      document.addEventListener('contextmenu', function (e) {
+      // On the window, capturing, from the document's start: first of all,
+      // before a page's own listener can stop the event (YouTube's player
+      // does, and its video then never reached this menu).
+      window.addEventListener('contextmenu', function (e) {
         // A right-click of yours only: a page can dispatch one itself, and
         // would open this menu whenever it liked — under your next click.
         if (!e.isTrusted) return;
@@ -93,6 +96,17 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         for (var n = e.target; n; n = n.parentElement) if (n.tagName === 'VIDEO') return n;
         var under = document.elementsFromPoint ? document.elementsFromPoint(e.clientX, e.clientY) : [];
         for (var i = 0; i < under.length; i++) if (under[i].tagName === 'VIDEO') return under[i];
+        // A video not started yet: a player (YouTube's) can keep it out of
+        // its box, under its poster, until it plays. The player under the
+        // click holding one video, and no bigger than most of the window.
+        var most = innerWidth * innerHeight * 0.8;
+        for (var p = e.target; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+          var r = p.getBoundingClientRect();
+          if (r.width * r.height > most) break;
+          var inside = p.querySelectorAll ? p.querySelectorAll('video') : [];
+          if (inside.length === 1) return inside[0];
+          if (inside.length > 1) break;
+        }
         return null;
       }
       // As the middle button finds a link (MiddleRelay): on the path, so one

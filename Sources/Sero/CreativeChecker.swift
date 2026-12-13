@@ -554,17 +554,52 @@ final class CreativeFetch: NSObject, WKDownloadDelegate {
 // MARK: - a streamed video, read from its page
 
 extension StreamedVideo {
+    /// The video the right-click found, or, when the page has swapped it
+    /// (YouTube's player does), the biggest loaded one in view now.
+    static let find = """
+    function seroVideo() {
+      var v = window.__seroCreativeVideo;
+      if (v && v.isConnected && v.getClientRects().length) return v;
+      var best = null, most = 0;
+      document.querySelectorAll('video').forEach(function (c) {
+        var r = c.getBoundingClientRect();
+        var w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+        var seen = Math.max(0, w) * Math.max(0, h) * (c.readyState >= 2 ? 2 : 1);
+        if (seen > most) { most = seen; best = c; }
+      });
+      if (best) window.__seroCreativeVideo = best;
+      return best;
+    }
+    function seroInView(b) {
+      return b.width > 0 && b.height > 0 && b.top >= -1 && b.left >= -1 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1;
+    }
+
+    """
+
     /// The video the right-click found (ImageRelay keeps it in Sero's world),
     /// paused, with the page's own layers over it set aside so its frames
     /// read clean. Runs once, on your click: no script stays behind.
-    static let ready = """
-    var v = window.__seroCreativeVideo;
-    if (!v || !v.isConnected) return null;
+    static let ready = find + """
+    var v = seroVideo();
+    if (!v) return null;
     var was = { t: v.currentTime, paused: v.paused };
+    // Not started yet: played for a moment, silently, so it loads and its
+    // player puts it in its box; put back below as it was.
+    if (v.readyState < 2 || !isFinite(v.duration)) {
+      var muted = v.muted;
+      v.muted = true;
+      try { await v.play(); } catch (error) {}
+      for (var w = 0; w < 80 && (v.readyState < 2 || !isFinite(v.duration)); w++) await new Promise(function (done) { setTimeout(done, 50); });
+      await new Promise(function (done) { setTimeout(done, 300); });
+      v.pause();
+      v.muted = muted;
+    }
     v.pause();
+    // Never scrolled here: a feed of Shorts snaps to the next one. A player
+    // that kept the video out of its box until it played is waited for.
     var box = v.getBoundingClientRect();
-    if (box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) {
-      v.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    for (var k = 0; k < 40 && !seroInView(box); k++) {
+      await new Promise(function (done) { setTimeout(done, 50); });
       box = v.getBoundingClientRect();
     }
     var hidden = [];
@@ -580,13 +615,13 @@ extension StreamedVideo {
       }
     }
     window.__seroCreativeKept = { was: was, hidden: hidden };
-    return { duration: v.duration, w: v.videoWidth, h: v.videoHeight, cover: getComputedStyle(v).objectFit === 'cover' };
+    return { duration: isFinite(v.duration) ? v.duration : 0, live: v.duration === Infinity, w: v.videoWidth, h: v.videoHeight, cover: getComputedStyle(v).objectFit === 'cover' };
     """
 
     /// To the moment `t`, its picture on screen: where the video's box is.
-    static let seek = """
-    var v = window.__seroCreativeVideo;
-    if (!v || !v.isConnected) return null;
+    static let seek = find + """
+    var v = seroVideo();
+    if (!v) return null;
     if (Math.abs(v.currentTime - t) > 0.01) {
       await new Promise(function (done) {
         var timer = setTimeout(done, 4000);
@@ -597,6 +632,10 @@ extension StreamedVideo {
     for (var i = 0; i < 40 && v.readyState < 2; i++) await new Promise(function (done) { setTimeout(done, 50); });
     await new Promise(function (done) { setTimeout(done, 60); });
     var r = v.getBoundingClientRect();
+    for (var k = 0; k < 30 && !seroInView(r); k++) {
+      await new Promise(function (done) { setTimeout(done, 50); });
+      r = v.getBoundingClientRect();
+    }
     return { x: r.left, y: r.top, w: r.width, h: r.height };
     """
 
@@ -619,7 +658,8 @@ extension StreamedVideo {
         }
         defer { Task { @MainActor in _ = try? await web.callAsyncJavaScript(restore, arguments: [:], in: frame, contentWorld: Web.world) } }
         let duration = facts["duration"] as? Double ?? .nan
-        guard duration.isFinite, duration > 0 else { throw Failure.live }
+        if facts["live"] as? Bool == true { throw Failure.live }
+        guard duration.isFinite, duration > 0 else { throw Failure.unloaded }
         let width = facts["w"] as? Double ?? 0, height = facts["h"] as? Double ?? 0
         let cover = facts["cover"] as? Bool ?? false
         let zoom = web.pageZoom * web.magnification

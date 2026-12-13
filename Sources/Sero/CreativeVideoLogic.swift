@@ -154,7 +154,9 @@ struct ABCDCard: Equatable, Sendable, Identifiable {
     let checks: [CCheck]
     var id: String { letter }
     var level: SEOCheck.Level {
-        checks.contains { $0.level == .bad } ? (checks.filter { $0.level == .bad }.count > 1 ? .bad : .warn)
+        // Nothing but notes (sound not checked): no verdict, not "Good".
+        if !checks.isEmpty, checks.allSatisfy({ $0.level == .info }) { return .info }
+        return checks.contains { $0.level == .bad } ? (checks.filter { $0.level == .bad }.count > 1 ? .bad : .warn)
             : checks.contains { $0.level == .warn } ? .warn : .good
     }
 }
@@ -282,7 +284,11 @@ struct VideoReport: Equatable, Sendable {
                              fix: fitsHere ? "" : "Cut to \(Fit.lengthLabel(placement.seconds?.upperBound ?? 60)) for \(placement.title)."))
 
         for seg in hiddenLane {
-            marks.append(TimelineMark(time: seg.start, label: "\(CreativeText.clock(seg.start)) text under \(placement.zones.first { $0.kind == .caption }?.under ?? "the app")", bad: true))
+            // Named after what covers it there: the top bar, the caption, the buttons.
+            let frame = video.samples.min { abs($0.time - seg.start) < abs($1.time - seg.start) }
+            let zone = frame.flatMap { Hidden.items($0.found, in: placement).first { $0.serious }?.zone }
+                ?? placement.zones.first { $0.kind == .caption }
+            marks.append(TimelineMark(time: seg.start, label: "\(CreativeText.clock(seg.start)) text under \(zone?.under ?? "the app")", bad: true))
         }
         let cards = [ABCDCard(letter: "A", title: "Attract", checks: attract), ABCDCard(letter: "B", title: "Brand", checks: brandChecks),
                      ABCDCard(letter: "C", title: "Connect", checks: connect), ABCDCard(letter: "D", title: "Direct", checks: direct)]
@@ -301,6 +307,7 @@ enum StreamedVideo {
     struct Failure: Error, Equatable {
         let message: String
         static let gone = Failure(message: "The video isn't on the page any more. Right-click it again.")
+        static let unloaded = Failure(message: "The video didn't load. Play it for a moment, then check it again.")
         static let live = Failure(message: "This is a live stream: there's no whole video to check.")
         static let unseen = Failure(message: "Keep the whole video in view while Sero reads it, then try again.")
         static let protected = Failure(message: "This video is protected, so its frames can't be read. Download it from your ad account and drop the file here.")
