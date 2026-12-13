@@ -6,7 +6,49 @@ write themselves.
 
 ## Unreleased
 
-## 1.4.0 — 7 December 2026
+## 1.5.0 — 13 December 2026
+
+The Keyword tab: type a keyword on any page and see how well that page is
+optimised for it, and, when you ask, how it stands against what Google ranks
+for it from the city you pick.
+
+New:
+
+- Marketing › Keyword, between GEO and Speed: a primary keyword and up to
+  three more as chips. Where it appears: title (and whether near the start),
+  meta description, H1 (Partly, naming the missing word), H2/H3, the first
+  100 words (with the word it first appears at), the URL slug, image alt
+  text (n of m), internal link text and structured data (LocalBusiness,
+  Organization or Service, and the area it serves). Good, Partly, Missing.
+- Smart matching with Apple's NaturalLanguage framework: lemmas, case and
+  accents folded, little words such as "in" and "for" ignored, so word forms,
+  reordered words and close variants count, and the variants found are
+  listed.
+- How it's used: times per 1,000 words, spread through the page in thirds,
+  and a stuffing warning. No "keyword density %" target.
+- Show on page: the keyword violet, its variants blue, and dashed "should
+  appear here" marks on the H1 and first paragraph, in Sero's own script
+  world; cleared when the tab closes or the page changes.
+- Compare with Google, only when pressed: the SERP tab's search for the
+  keyword from the chosen city (gl, hl, uule and its coordinates), then each
+  of the top 10 loaded once in a hidden page with a throwaway cookie jar,
+  three at a time, images and fonts not fetched, no history, about 20
+  seconds in all. The top 10 with this page marked if it ranks, length bars
+  against the median, the topics most of them cover (missing in red, covered
+  in green), the sections they have and this page lacks (grouped by meaning
+  with NaturalLanguage's sentence vectors), and the kind of page Google shows
+  (local, directory, service, article, product, category) against this one.
+- ✦ Apple Intelligence where it is on: Fix these first in its words, a new
+  H1 and first paragraph, an outline for the missing sections, and the
+  weakest paragraph for the keyword with Show. Without it, everything else
+  works and Fix these first is Sero's own.
+- The Keyword score, 0–100: 40% placement, 40% content depth (after Compare;
+  before, from placement and usage, and it says so), 20% intent and
+  relevance. Fix these first, Copy report, and the keywords and last score
+  remembered per client space and page.
+- ./bench keyword drives the tab for scripts.
+
+## 1.4.0 — 13 December 2026
 
 The Creative Checker: check an ad before you spend money on it. Everything
 runs on this Mac with Apple's own frameworks (Vision, AVFoundation, Speech,

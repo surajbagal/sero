@@ -349,7 +349,8 @@ final class Bench {
         }
         let patience = (request["do"] as? String) == "wait" ? (request["seconds"] as? Double ?? 30) + 5 :
             (request["do"] as? String) == "import-file" ? (request["timeout"] as? Double ?? 120) :
-            (request["do"] as? String) == "creative" ? 600 : 25
+            (request["do"] as? String) == "creative" ? 600 :
+            (request["do"] as? String) == "keyword" ? 150 : 25
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { answer(["error": "no answer within \(Int(patience)) s"]) }
         // --window N: the Nth window's browser, oldest first; the first
         // window's otherwise.
@@ -437,6 +438,44 @@ final class Bench {
                     }
                     answer(out)
                 }
+            }
+
+        case "keyword":
+            // Sero 1.5: the Marketing panel's Keyword tab on a bench tab, as
+            // the panel would show it: the checks, usage, fixes and score;
+            // with compare, Compare with Google's cards; show: Show on page's
+            // marks; ideas: the ✦ suggestions.
+            guard let tab = find(request, in: browser) else { answer(missing(request)); return }
+            let model = MarketingModel.shared
+            model.browser = browser
+            model.pinnedTab = tab
+            if let city = request["city"] as? String, let place = SERP.places.first(where: { $0.name == city }) {
+                model.placeID = place.id
+                model.customPlace = ""
+            }
+            model.pane = .keyword
+            model.refresh()
+            let keyword = model.keyword
+            keyword.primary = request["keyword"] as? String ?? ""
+            keyword.secondary = request["also"] as? [String] ?? []
+            Task { @MainActor in
+                defer { model.pinnedTab = nil }
+                await keyword.analyse()
+                if request["compare"] as? Bool == true { await keyword.runCompare() }
+                var marks = -1
+                if request["show"] as? Bool == true {
+                    await keyword.show()
+                    if let web = tab.built {
+                        marks = await KeywordModel.run("return document.querySelectorAll('mark[data-sero-keyword]').length + ':' + document.querySelectorAll('span[data-sero-keyword]').length",
+                                                       on: web, arguments: [:]) .flatMap { "\($0)" }.flatMap { Int($0.split(separator: ":")[0]) } ?? -2
+                    }
+                }
+                if request["ideas"] as? Bool == true, KeywordAI.on {
+                    keyword.writeIdeas()
+                    for _ in 0..<120 where keyword.ideas.working { try? await Task.sleep(nanoseconds: 500_000_000) }
+                }
+                for _ in 0..<120 where keyword.aiFixes.working { try? await Task.sleep(nanoseconds: 500_000_000) }
+                answer(self.describeKeyword(keyword, marks: marks))
             }
 
         case "tabs":
@@ -6961,6 +7000,34 @@ final class Bench {
     /// SERO_PROBE run has nobody's tabs in it, so there any tab answers,
     /// as for `tap` and `select`: a popup a bench page opened with
     /// `window.open` carries no flask and would be out of reach otherwise.
+    /// The Keyword tab as the bench reports it.
+    private func describeKeyword(_ keyword: KeywordModel, marks: Int) -> [String: Any] {
+        var out: [String: Any] = ["failure": keyword.failure ?? "", "score": keyword.score ?? -1, "fixes": keyword.fixes,
+                                  "aiFixes": keyword.aiFixes.value ?? [], "aiFixesFailure": keyword.aiFixes.failure ?? ""]
+        if marks >= -1 { out["marks"] = marks }
+        guard let analysis = keyword.analysis else { return out }
+        out["checks"] = analysis.checks.map { "[\($0.chip)] \($0.title)" }
+        out["usage"] = ["line": analysis.usage.line, "verdict": analysis.usage.verdict.text, "spread": analysis.usage.spread,
+                        "stuffing": analysis.usage.stuffing.rawValue, "variants": analysis.usage.found]
+        out["secondary"] = analysis.secondary.map { "[\($0.chip)] \($0.phrase): \($0.line)" }
+        out["places"] = analysis.places.sorted()
+        out["weakest"] = analysis.weakestText
+        if let ideas = keyword.ideas.value { out["ideas"] = ["h1": ideas.h1, "intro": ideas.intro, "outline": ideas.outline] }
+        if let failure = keyword.ideas.failure { out["ideasFailure"] = failure }
+        if let c = keyword.comparison {
+            out["compare"] = [
+                "place": c.place,
+                "rivals": c.rivals.map { "\($0.position). \($0.mine ? "THIS PAGE " : "")\($0.host) · \($0.title) · \($0.words.map(String.init) ?? "not read")" },
+                "length": "\(c.myWords) vs median \(c.medianWords): \(c.lengthVerdict.text)",
+                "topics": c.topics.map { "\($0.covered ? "+" : "-") \($0.text) \($0.count)/\(c.read.count)" },
+                "sections": c.sections.map { "\($0.title) \($0.count): \($0.headings.prefix(4).joined(separator: " | "))" },
+                "missingSections": c.missingSections.map { "\($0.title) \($0.count) of \(c.read.count)" },
+                "intent": c.intent.map { "\($0.chip): \($0.line) \($0.kinds.map { "\($0.key.rawValue)=\($0.value)" }.sorted())" } ?? "",
+            ] as [String: Any]
+        }
+        return out
+    }
+
     private func find(_ request: [String: Any], in browser: Browser) -> Tab? {
         guard let ref = (request["id"] as? String)?.lowercased(), !ref.isEmpty else { return nil }
         // A coding agent's tab is the agent's, and yours: never a script's.

@@ -10,6 +10,9 @@ import WebKit
 // - SEO: the page's title, description, headings, canonical, robots,
 //   hreflang, alt text, words, links, structured data and social tags,
 //   read in Sero's own script world (Web.world), so the page can't see it.
+// - Keyword (1.5): how well the page is optimised for a keyword typed in,
+//   and, from its Compare with Google button only, against Google's top 10
+//   from the chosen city (KeywordLogic.swift, KeywordPanel.swift).
 // - Tags: which marketing tags the page has (GTM, GA4, Google Ads, Meta,
 //   LinkedIn, TikTok and others) and the hits they send. Read in the page's
 //   own world, where the tags live: its globals, the requests it has made
@@ -44,7 +47,10 @@ final class MarketingModel: ObservableObject {
     static let shared = MarketingModel()
 
     enum Pane: String, CaseIterable, Identifiable {
-        case seo = "SEO", geo = "GEO", speed = "Speed", tags = "Tags", serp = "SERP", utm = "UTM"
+        case seo = "SEO", geo = "GEO"
+        /// Sero 1.5: one keyword on this page, and against Google's top 10.
+        case keyword = "Keyword"
+        case speed = "Speed", tags = "Tags", serp = "SERP", utm = "UTM"
         /// Sero 1.3: written by Apple Intelligence, only where it is on.
         case write = "Write"
         var id: String { rawValue }
@@ -55,8 +61,16 @@ final class MarketingModel: ObservableObject {
 
     /// The ✦ cards' work for the page in front (IntelligenceViews.swift).
     let ai = MarketingAI()
+    /// The Keyword tab's work (KeywordPanel.swift).
+    let keyword = KeywordModel()
 
-    @Published var pane: Pane = .seo { didSet { refresh() } }
+    @Published var pane: Pane = .seo {
+        didSet {
+            // Show on page's marks go when the tab does.
+            if oldValue == .keyword, pane != .keyword { keyword.hide() }
+            refresh()
+        }
+    }
     @Published private(set) var pageTitle = ""
     @Published private(set) var pageHost = ""
     @Published private(set) var message: String?
@@ -142,9 +156,13 @@ final class MarketingModel: ObservableObject {
                          language: picked.language, canonical: typed)
     }
     private var front: Browser { browser ?? Browsers.frontBrowser }
-    private var tab: Tab? { front.active }
+    private var tab: Tab? { pinnedTab ?? front.active }
+    /// The bench's tab, read in place of the one in front.
+    weak var pinnedTab: Tab?
     /// The tab the panel reads, for the ✦ cards.
     var frontTab: Tab? { tab }
+    /// The window it belongs to, for the Keyword tab's client space.
+    var frontBrowser: Browser { front }
 
     /// What the SEO tab found for a check ("title", "description"), not
     /// "Missing".
@@ -163,6 +181,7 @@ final class MarketingModel: ObservableObject {
     /// refresh button's, SEO and GEO read again even for the same page.
     func refresh(force: Bool = false) {
         if ai.marketing == nil { ai.marketing = self }
+        if keyword.marketing == nil { keyword.marketing = self }
         if pane == .write, !Intelligence.on(.write) { pane = .seo; return }
         guard let tab, tab.isWeb, let page = tab.built else {
             ai.reset()
@@ -174,6 +193,7 @@ final class MarketingModel: ObservableObject {
             checks = []; outline = []; found = []; hits = []; dataLayer = ""; results = []; geo = nil
             speed = [:]; speedFailure = [:]; timings = nil
             seoPage = nil; geoPage = nil
+            if lastPage != nil { lastPage = nil; keyword.pageChanged(to: nil) }
             return
         }
         let address = tab.pageAddress
@@ -181,6 +201,7 @@ final class MarketingModel: ObservableObject {
             cleared = []
             lastPage = address
             ai.reset()
+            keyword.pageChanged(to: address)
             checks = []; outline = []; geo = nil
             speed = [:]; speedFailure = [:]; timings = nil
         }
@@ -200,6 +221,7 @@ final class MarketingModel: ObservableObject {
         case .tags: readTags(page)
         case .serp: if address?.host?.contains("google.") == true { markResults() }
         case .speed: readTimings(page)
+        case .keyword: keyword.use()
         case .seo, .geo, .utm, .write: break
         }
     }
@@ -209,7 +231,7 @@ final class MarketingModel: ObservableObject {
     func watch(_ on: Bool) {
         timer?.invalidate()
         timer = nil
-        guard on else { return }
+        guard on else { keyword.hide(); return }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -997,7 +1019,7 @@ enum MarketingPanel {
             return
         }
         let host = NSHostingView(rootView: MarketingView(model: model))
-        let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 700),
+        let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 470, height: 720),
                            styleMask: [.titled, .closable, .resizable, .utilityWindow],
                            backing: .buffered, defer: false)
         made.title = "Marketing"
@@ -1008,7 +1030,7 @@ enum MarketingPanel {
         made.minSize = NSSize(width: 380, height: 460)
         if let window = browser.window {
             let frame = window.frame
-            made.setFrameTopLeftPoint(NSPoint(x: max(frame.minX, frame.maxX - 460), y: frame.maxY - 60))
+            made.setFrameTopLeftPoint(NSPoint(x: max(frame.minX, frame.maxX - 490), y: frame.maxY - 60))
         } else {
             made.center()
         }
@@ -1029,7 +1051,7 @@ enum MarketingPanel {
 // ground, each line with a chip that says Good, Needs work or Problem.
 // Every colour is a Palette pair, so it reads in a light window and a dark.
 
-private enum MLook {
+enum MLook {
     static func colour(_ level: SEOCheck.Level) -> Color {
         switch level {
         case .good: return Palette.safe
@@ -1069,7 +1091,7 @@ private enum MLook {
     static let code = Font.system(size: 11, design: .monospaced)
 }
 
-private struct Chip: View {
+struct Chip: View {
     let text: String
     let level: SEOCheck.Level
 
@@ -1090,7 +1112,7 @@ private struct Chip: View {
     }
 }
 
-private struct MCard<Content: View>: View {
+struct MCard<Content: View>: View {
     var title: String? = nil
     var outlined = false
     var accessory: AnyView? = nil
@@ -1119,7 +1141,7 @@ private struct MCard<Content: View>: View {
 
 /// A small action in Sero's violet, for a card's corner: Copy report, Save
 /// as PNG…; says it is done for a moment after.
-private struct TextAction: View {
+struct TextAction: View {
     let title: String
     var done: String? = nil
     let action: () -> Void
@@ -1163,7 +1185,7 @@ private struct CopyButton: View {
     }
 }
 
-private struct Hairline: View {
+struct Hairline: View {
     var body: some View { Rectangle().fill(Palette.hairline).frame(height: 1) }
 }
 
@@ -1236,7 +1258,7 @@ private struct FixCard: View {
     }
 }
 
-private struct ScoreRing: View {
+struct ScoreRing: View {
     let label: String
     let score: Int?
     /// What it says without a score: "…" while reading, "Check" for one
@@ -1279,7 +1301,7 @@ private struct ScoreRing: View {
 }
 
 /// A labelled field in the panel's own style.
-private struct MField: View {
+struct MField: View {
     var label = ""
     @Binding var text: String
     var placeholder = ""
@@ -1327,7 +1349,7 @@ struct MarketingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Hero(model: model, rings: model.pane != .serp && model.pane != .utm && model.pane != .write)
+            Hero(model: model, rings: model.pane != .serp && model.pane != .utm && model.pane != .write && model.pane != .keyword)
             Tabs(model: model)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1339,6 +1361,7 @@ struct MarketingView: View {
                     switch model.pane {
                     case .seo: SEOPane(model: model)
                     case .geo: GEOPane(model: model)
+                    case .keyword: KeywordPane(model: model.keyword)
                     case .speed: SpeedPane(model: model)
                     case .tags: TagsPane(model: model)
                     case .serp: SERPPane(model: model)
@@ -1390,6 +1413,9 @@ private struct Hero: View {
                 .buttonStyle(.plain)
                 .help("Read the page in front again")
             }
+            if model.pane == .keyword {
+                KeywordEntry(model: model.keyword)
+            }
             if rings {
                 HStack(spacing: 10) {
                     ScoreRing(label: "SEO", score: model.seoScore, placeholder: model.pageHost.isEmpty ? "–" : "…") { model.pane = .seo }
@@ -1404,7 +1430,7 @@ private struct Hero: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
-        .padding(.bottom, rings ? 16 : 12)
+        .padding(.bottom, rings || model.pane == .keyword ? 16 : 12)
         .background(MLook.aurora)
     }
 
@@ -1429,6 +1455,8 @@ private struct Tabs: View {
                 } label: {
                     Text(pane.rawValue)
                         .font(.system(size: 12, weight: on ? .semibold : .regular))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(on ? Color.white : Palette.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)

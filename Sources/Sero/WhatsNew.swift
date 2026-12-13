@@ -240,6 +240,7 @@ enum WhatsNew {
     ]
 
     static let releases: [Release] = [
+        Release(version: "1.5.0"),
         Release(version: "1.4.0"),
         Release(version: "1.3.0"),
         Release(version: "1.2.0"),
@@ -310,7 +311,20 @@ enum WhatsNew {
     /// Newest first.
     static let notes: [Notes] = [
         Notes(
-            version: "1.4.0", date: "7 December 2026",
+            version: "1.5.0", date: "13 December 2026",
+            headline: "The Keyword tab: how well a page is optimised for a keyword, and, when you ask, how it stands against Google's top 10 from your city.",
+            new: [
+                "Marketing › Keyword: type a keyword, and up to three more as chips. Where it appears: title, meta description, H1, H2 and H3, the first 100 words, the URL, image alt text, internal links and structured data, each Good, Partly or Missing, saying which word is missing.",
+                "Smart matching on this Mac with Apple's NaturalLanguage: word forms, reordered words and close variants count, and the variants found are listed. How it's used: times per 1,000 words, spread through the page and a stuffing warning, with no density target.",
+                "Show on page: the keyword violet, its variants blue, and dashed marks where it should appear but doesn't.",
+                "Compare with Google, only when you press it: one search from your chosen city and a single quiet visit to each of the top 10. Their length against yours, the topics most of them cover that you don't, the sections they have that you don't, and whether Google wants local, directory, service, article, product or category pages for it.",
+                "A Keyword score from placement, depth and intent; Fix these first and Copy report; the keyword and last score remembered per client space and page. With Apple Intelligence: the fixes in its words, a new H1, first paragraph and an outline for the missing sections, and the weakest paragraph for the keyword.",
+            ],
+            better: [],
+            fixed: []
+        ),
+        Notes(
+            version: "1.4.0", date: "13 December 2026",
             headline: "The Creative Checker: check an ad before you spend money on it. Everything runs on this Mac; client creatives are never uploaded.",
             new: [
                 "Window › Creative Checker… (⌥⇧⌘A): drop, paste or open an image or a video, or right-click one on any page › ✦ Check as Ad Creative. A page's picture or video is fetched by its own tab, signed in as it is, so Drive and private pages work. A video that streams, as on YouTube, Instagram or Facebook, is read frame by frame from the page (its sound isn't). The window shows the space it checks in.",

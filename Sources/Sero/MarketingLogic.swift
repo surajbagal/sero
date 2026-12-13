@@ -753,7 +753,7 @@ struct GEOReport: Equatable {
                                                   "BeautySalon", "HairSalon", "DaySpa", "HealthClub", "Attorney", "LegalService",
                                                   "RealEstateAgent", "Plumber", "Electrician", "TravelAgency", "AutoRepair"]
 
-    private static func isLocal(_ type: String) -> Bool {
+    static func isLocal(_ type: String) -> Bool {
         localKinds.contains(type) || (type != "OnlineBusiness" && type != "OnlineStore"
             && (type.hasSuffix("Business") || type.hasSuffix("Store") || type.hasSuffix("Service")))
     }
