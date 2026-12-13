@@ -1445,27 +1445,38 @@ private struct Hero: View {
 
 private struct Tabs: View {
     @ObservedObject var model: MarketingModel
+    @Namespace private var segment
 
     var body: some View {
-        HStack(spacing: 4) {
+        // A segmented control: one grey track, equal segments, the chosen
+        // one a white raised segment in the accent colour.
+        HStack(spacing: 0) {
             ForEach(MarketingModel.Pane.shown) { pane in
                 let on = model.pane == pane
                 Button {
                     model.pane = pane
                 } label: {
                     Text(pane.rawValue)
-                        .font(.system(size: 12, weight: on ? .semibold : .regular))
+                        .font(.system(size: 11.5, weight: on ? .semibold : .medium))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .foregroundStyle(on ? Color.white : Palette.muted)
+                        .fixedSize()
+                        .foregroundStyle(on ? Palette.accent : Palette.muted)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(on ? AnyShapeStyle(Palette.accentRun) : AnyShapeStyle(Color.clear), in: Capsule())
-                        .contentShape(Capsule())
+                        .padding(.vertical, 5)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.ground)
+                                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
+                                    .matchedGeometryEffect(id: "segment", in: segment)
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(2)
+        .background(Palette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Palette.ground)

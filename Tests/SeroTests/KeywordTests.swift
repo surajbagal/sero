@@ -302,15 +302,6 @@ final class KeywordTests: XCTestCase {
                        paragraphs.firstIndex { $0.hasPrefix("Our philosophy") })
     }
 
-    func testSuggestionsKeepThePagesCapitals() {
-        let ideas = KeywordIdeas(h1: "homeopathy doctor in lohegaon, pune", intro: "dr akshata treats skin. she consults online.",
-                                 outline: ["fees and timings"])
-        let cased = ideas.cased(like: Self.clinic + "\nFamilies in Pune and Lohegaon trust Dr Akshata.")
-        XCTAssertEqual(cased.h1, "Homeopathy Doctor in Lohegaon, Pune", "as the page's title writes it")
-        XCTAssertEqual(cased.intro, "Dr Akshata treats skin. She consults online.")
-        XCTAssertEqual(cased.outline, ["Fees and timings"])
-    }
-
     // MARK: memory
 
     func testKeywordsAreRememberedPerSpaceAndPage() {

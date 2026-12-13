@@ -91,9 +91,9 @@
                                        each timed until the window has caught up; go: then Return, timed
                                        until the page is loading
     ./bench visible ID                 switched off: it made a window (off screen), and no verb makes one for now
-    ./bench keyword ID WORDS [--also A,B] [--city NAME] [--compare] [--show] [--ideas]
+    ./bench keyword ID WORDS [--also A,B] [--city NAME] [--compare] [--show]
                                        Sero 1.5's Keyword tab on a tab → its checks, fixes and score; --compare: Compare
-                                       with Google; --show: Show on page; --ideas: the ✦ suggestions
+                                       with Google; --show: Show on page
     ./bench creative PATH [PLACEMENT] [--show|--png P] [--headline T] [--primary T]
     ./bench creative --tab ID [PLACEMENT]  a streamed video in a bench tab, read from the page
                                        Sero 1.4's Creative Checker on a file → its report (PLACEMENT: metaReels, metaStories, …)
@@ -673,13 +673,13 @@ def main(argv):
             sys.exit("usage: bench answer once|always|no|screen|window|noscreen")
         request["with"] = args[0]
     elif verb == "keyword":
-        usage = "usage: bench keyword ID WORDS [--also A,B] [--city NAME] [--compare] [--show] [--ideas]"
+        usage = "usage: bench keyword ID WORDS [--also A,B] [--city NAME] [--compare] [--show]"
         if len(args) < 2: sys.exit(usage)
         request["id"], request["keyword"] = args[0], args[1]
         rest = args[2:]
         while rest:
             flag = rest.pop(0)
-            if flag in ("--compare", "--show", "--ideas"): request[flag[2:]] = True
+            if flag in ("--compare", "--show"): request[flag[2:]] = True
             elif flag == "--also" and rest: request["also"] = [w.strip() for w in rest.pop(0).split(",") if w.strip()]
             elif flag == "--city" and rest: request["city"] = rest.pop(0)
             else: sys.exit(usage)

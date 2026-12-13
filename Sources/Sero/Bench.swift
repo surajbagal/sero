@@ -444,7 +444,7 @@ final class Bench {
             // Sero 1.5: the Marketing panel's Keyword tab on a bench tab, as
             // the panel would show it: the checks, usage, fixes and score;
             // with compare, Compare with Google's cards; show: Show on page's
-            // marks; ideas: the ✦ suggestions.
+            // marks.
             guard let tab = find(request, in: browser) else { answer(missing(request)); return }
             let model = MarketingModel.shared
             model.browser = browser
@@ -470,11 +470,6 @@ final class Bench {
                                                        on: web, arguments: [:]) .flatMap { "\($0)" }.flatMap { Int($0.split(separator: ":")[0]) } ?? -2
                     }
                 }
-                if request["ideas"] as? Bool == true, KeywordAI.on {
-                    keyword.writeIdeas()
-                    for _ in 0..<120 where keyword.ideas.working { try? await Task.sleep(nanoseconds: 500_000_000) }
-                }
-                for _ in 0..<120 where keyword.aiFixes.working { try? await Task.sleep(nanoseconds: 500_000_000) }
                 answer(self.describeKeyword(keyword, marks: marks))
             }
 
@@ -7002,8 +6997,7 @@ final class Bench {
     /// `window.open` carries no flask and would be out of reach otherwise.
     /// The Keyword tab as the bench reports it.
     private func describeKeyword(_ keyword: KeywordModel, marks: Int) -> [String: Any] {
-        var out: [String: Any] = ["failure": keyword.failure ?? "", "score": keyword.score ?? -1, "fixes": keyword.fixes,
-                                  "aiFixes": keyword.aiFixes.value ?? [], "aiFixesFailure": keyword.aiFixes.failure ?? ""]
+        var out: [String: Any] = ["failure": keyword.failure ?? "", "score": keyword.score ?? -1, "fixes": keyword.fixes]
         if marks >= -1 { out["marks"] = marks }
         guard let analysis = keyword.analysis else { return out }
         out["checks"] = analysis.checks.map { "[\($0.chip)] \($0.title)" }
@@ -7012,8 +7006,6 @@ final class Bench {
         out["secondary"] = analysis.secondary.map { "[\($0.chip)] \($0.phrase): \($0.line)" }
         out["places"] = analysis.places.sorted()
         out["weakest"] = analysis.weakestText
-        if let ideas = keyword.ideas.value { out["ideas"] = ["h1": ideas.h1, "intro": ideas.intro, "outline": ideas.outline] }
-        if let failure = keyword.ideas.failure { out["ideasFailure"] = failure }
         if let c = keyword.comparison {
             out["compare"] = [
                 "place": c.place,

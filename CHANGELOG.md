@@ -38,15 +38,20 @@ New:
   in green), the sections they have and this page lacks (grouped by meaning
   with NaturalLanguage's sentence vectors), and the kind of page Google shows
   (local, directory, service, article, product, category) against this one.
-- ✦ Apple Intelligence where it is on: Fix these first in its words, a new
-  H1 and first paragraph, an outline for the missing sections, and the
-  weakest paragraph for the keyword with Show. Without it, everything else
-  works and Fix these first is Sero's own.
+- No Apple Intelligence: every line is Sero's own rules, the same on every
+  Mac. The weakest paragraph for the keyword, with Show.
+- One Checklist that shows only what needs work (Show all for the rest),
+  and Compare with Google in one card, a line per finding.
 - The Keyword score, 0–100: 40% placement, 40% content depth (after Compare;
   before, from placement and usage, and it says so), 20% intent and
   relevance. Fix these first, Copy report, and the keywords and last score
   remembered per client space and page.
 - ./bench keyword drives the tab for scripts.
+
+Better:
+
+- The Marketing panel's tabs are a segmented control: equal widths, the
+  chosen one a white raised segment, no shrinking labels.
 
 ## 1.4.0 — 13 December 2026
 

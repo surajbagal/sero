@@ -318,9 +318,9 @@ enum WhatsNew {
                 "Smart matching on this Mac with Apple's NaturalLanguage: word forms, reordered words and close variants count, and the variants found are listed. How it's used: times per 1,000 words, spread through the page and a stuffing warning, with no density target.",
                 "Show on page: the keyword violet, its variants blue, and dashed marks where it should appear but doesn't.",
                 "Compare with Google, only when you press it: one search from your chosen city and a single quiet visit to each of the top 10. Their length against yours, the topics most of them cover that you don't, the sections they have that you don't, and whether Google wants local, directory, service, article, product or category pages for it.",
-                "A Keyword score from placement, depth and intent; Fix these first and Copy report; the keyword and last score remembered per client space and page. With Apple Intelligence: the fixes in its words, a new H1, first paragraph and an outline for the missing sections, and the weakest paragraph for the keyword.",
+                "A Keyword score from placement, depth and intent; Fix these first and Copy report; the keyword and last score remembered per client space and page. A Checklist that shows only what needs work, and the weakest paragraph for the keyword.",
             ],
-            better: [],
+            better: ["The Marketing panel's tabs are a cleaner segmented control."],
             fixed: []
         ),
         Notes(
