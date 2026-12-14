@@ -719,6 +719,8 @@ struct KeywordEntry: View {
 
 struct KeywordPane: View {
     @ObservedObject var model: KeywordModel
+    /// For the place Google is searched from, shared with the SERP tab.
+    @ObservedObject var marketing: MarketingModel
     @State private var allChecks = false
 
     var body: some View {
@@ -815,7 +817,27 @@ struct KeywordPane: View {
         }
     }
 
+    /// Where Google is searched from: the SERP tab's list, or a place
+    /// typed as Google names it, which wins over the list.
+    private var location: some View {
+        HStack(spacing: 8) {
+            Text("📍 Search from").font(MLook.small).foregroundStyle(Palette.muted).fixedSize()
+            Picker("", selection: $marketing.placeID) {
+                ForEach(SERP.places) { place in
+                    Text(place.canonical == nil ? place.name : "    " + place.name).tag(place.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: 150)
+            .disabled(!marketing.customPlace.trimmingCharacters(in: .whitespaces).isEmpty)
+            MField(text: $marketing.customPlace, placeholder: "or type: Lohegaon,Maharashtra,India")
+        }
+        .help("The same place as the SERP tab. A typed place, as Google names it, is used over the list.")
+    }
+
     @ViewBuilder private var compare: some View {
+        location.disabled(model.comparing)
         if let progress = model.progress {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -826,7 +848,7 @@ struct KeywordPane: View {
         } else if model.comparison == nil {
             VStack(spacing: 6) {
                 AIButton(title: model.comparing ? "Comparing…" : "Compare with Google", primary: true, enabled: !model.comparing) { model.compare() }
-                Text("Reads Google's top 10 for this keyword, about 20 seconds, for the full score.")
+                Text("Reads Google's top 10 for this keyword as searched from \(marketing.place.name), about 20 seconds, for the full score.")
                     .font(MLook.small).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
             }
         }

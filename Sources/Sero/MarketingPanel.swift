@@ -114,7 +114,12 @@ final class MarketingModel: ObservableObject {
     @Published private(set) var blockerOn = false
 
     @Published var query = ""
-    @Published var placeID = SERP.places[1].id
+    /// The place Google is searched from, kept for next time (SERP and
+    /// Keyword share it).
+    @Published var placeID = Store.settings.string(forKey: "marketing.placeID").flatMap { id in SERP.places.first { $0.id == id }?.id }
+        ?? SERP.places[1].id {
+        didSet { Store.settings.set(placeID, forKey: "marketing.placeID") }
+    }
     @Published var domain = Store.settings.string(forKey: "marketing.domain") ?? "" {
         didSet { Store.settings.set(domain, forKey: "marketing.domain") }
     }
@@ -1361,7 +1366,7 @@ struct MarketingView: View {
                     switch model.pane {
                     case .seo: SEOPane(model: model)
                     case .geo: GEOPane(model: model)
-                    case .keyword: KeywordPane(model: model.keyword)
+                    case .keyword: KeywordPane(model: model.keyword, marketing: model)
                     case .speed: SpeedPane(model: model)
                     case .tags: TagsPane(model: model)
                     case .serp: SERPPane(model: model)

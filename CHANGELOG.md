@@ -50,6 +50,9 @@ New:
 
 Better:
 
+- Keyword › 📍 Search from: pick the city Google is searched from, or type
+  a place as Google names it, right above Compare with Google. The SERP
+  tab shares it, and it is remembered.
 - The Marketing panel's tabs are a segmented control: equal widths, the
   chosen one a white raised segment, no shrinking labels.
 
