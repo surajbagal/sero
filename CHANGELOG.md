@@ -6,7 +6,7 @@ write themselves.
 
 ## Unreleased
 
-## 1.5.0 — 13 December 2026
+## 1.5.0 — 22 December 2026
 
 The Keyword tab: type a keyword on any page and see how well that page is
 optimised for it, and, when you ask, how it stands against what Google ranks

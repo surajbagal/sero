@@ -311,7 +311,7 @@ enum WhatsNew {
     /// Newest first.
     static let notes: [Notes] = [
         Notes(
-            version: "1.5.0", date: "13 December 2026",
+            version: "1.5.0", date: "22 December 2026",
             headline: "The Keyword tab: how well a page is optimised for a keyword, and, when you ask, how it stands against Google's top 10 from your city.",
             new: [
                 "Marketing › Keyword: type a keyword, and up to three more as chips. Where it appears: title, meta description, H1, H2 and H3, the first 100 words, the URL, image alt text, internal links and structured data, each Good, Partly or Missing, saying which word is missing.",
